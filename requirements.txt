@@ -12,3 +12,6 @@ pillow
 requests
 pyarrow
 openpyxl
+
+PyHive
+thrift
