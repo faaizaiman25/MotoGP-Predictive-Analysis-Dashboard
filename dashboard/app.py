@@ -962,6 +962,101 @@ if page == "01. Home Dashboard":
             else:
                 st.info("Circuit KPI data is unavailable.")
 
+        # Extra demo-friendly charts built directly from available race rows
+        st.divider()
+        st.subheader("📈 Championship Insights & Race Statistics")
+        insight_left, insight_right = st.columns(2)
+        with insight_left:
+            st.markdown("**Finishing Position Distribution**")
+            if "position" in valid_df.columns:
+                finish_positions = valid_df[valid_df["position"].between(1, 20)].copy()
+                if not finish_positions.empty:
+                    pos_counts = finish_positions.groupby("position", as_index=False).size().rename(columns={"size": "finishes"})
+                    standard_chart(px.bar(pos_counts, x="position", y="finishes",
+                                         labels={"position": "Finishing Position", "finishes": "Number of Results"},
+                                         color="finishes", text="finishes"))
+                else:
+                    st.info("No classified finishing-position data available.")
+            else:
+                st.info("Finishing-position column is not available in this dataset.")
+        with insight_right:
+            st.markdown("**Race & Sprint Entries by Season**")
+            if {"season_year", "session_type"}.issubset(valid_df.columns):
+                session_trend = valid_df.groupby(["season_year", "session_type"], as_index=False).size().rename(columns={"size": "entries"})
+                standard_chart(px.bar(session_trend, x="season_year", y="entries", color="session_type", barmode="group",
+                                     labels={"season_year": "Season", "entries": "Rider Entries", "session_type": "Session"}))
+            else:
+                st.info("Season or session-type data is not available.")
+
+        insight_left2, insight_right2 = st.columns(2)
+        with insight_left2:
+            st.markdown("**Podium Finishes by Season**")
+            if {"season_year", "position"}.issubset(valid_df.columns):
+                podium_trend = valid_df[valid_df["position"] <= 3].groupby("season_year", as_index=False).size().rename(columns={"size": "podiums"})
+                if not podium_trend.empty:
+                    standard_chart(px.line(podium_trend.sort_values("season_year"), x="season_year", y="podiums", markers=True,
+                                          labels={"season_year": "Season", "podiums": "Podium Finishes"}))
+                else:
+                    st.info("No podium records found.")
+            else:
+                st.info("Position/season fields are unavailable.")
+        with insight_right2:
+            st.markdown("**Points vs Average Finishing Position — Top Riders**")
+            if {"rider_name", "points", "position"}.issubset(valid_df.columns):
+                rider_scatter = valid_df.groupby("rider_name", as_index=False).agg(points_total=("points", "sum"), avg_position=("position", "mean"), starts=("position", "count"))
+                rider_scatter = rider_scatter[rider_scatter["starts"] >= 3].nlargest(25, "points_total")
+                if not rider_scatter.empty:
+                    standard_chart(px.scatter(rider_scatter, x="avg_position", y="points_total", size="starts", color="points_total",
+                                             hover_name="rider_name", labels={"avg_position": "Average Finish (lower is better)", "points_total": "Total Points", "starts": "Starts"}))
+                else:
+                    st.info("Not enough rider result history for this chart.")
+            else:
+                st.info("Rider, points or position fields are unavailable.")
+
+        # Big Data project: dataset coverage, session composition and data quality
+        st.divider()
+        st.subheader("🗄️ Big Data Dataset Intelligence")
+        st.caption("Dataset scale, season coverage, session mix and data completeness — calculated from the loaded results dataset.")
+        big_left, big_right = st.columns(2)
+        with big_left:
+            st.markdown("**Dataset Records by Season**")
+            if "season_year" in raw_df.columns:
+                coverage = raw_df.dropna(subset=["season_year"]).groupby("season_year", as_index=False).size().rename(columns={"size": "records"}).sort_values("season_year")
+                if not coverage.empty:
+                    standard_chart(px.area(coverage, x="season_year", y="records", markers=True, labels={"season_year": "Season", "records": "Dataset Records"}))
+                else:
+                    st.info("Season coverage is unavailable.")
+            else:
+                st.info("Season-year column is unavailable.")
+        with big_right:
+            st.markdown("**Session Composition by Season**")
+            if {"season_year", "session_type"}.issubset(raw_df.columns):
+                composition = raw_df.groupby(["season_year", "session_type"], as_index=False).size().rename(columns={"size": "records"})
+                if not composition.empty:
+                    standard_chart(px.bar(composition, x="season_year", y="records", color="session_type", barmode="stack", labels={"season_year": "Season", "records": "Records", "session_type": "Session Type"}))
+            else:
+                st.info("Season or session type fields are unavailable.")
+
+        quality_left, quality_right = st.columns(2)
+        with quality_left:
+            st.markdown("**Top Circuits by Dataset Records**")
+            if "circuit_name" in raw_df.columns:
+                circuit_volume = raw_df[raw_df["circuit_name"].notna()].groupby("circuit_name", as_index=False).size().rename(columns={"size": "records"}).nlargest(10, "records").sort_values("records")
+                if not circuit_volume.empty:
+                    standard_chart(px.bar(circuit_volume, x="records", y="circuit_name", orientation="h", color="records", labels={"records": "Records", "circuit_name": "Circuit"}))
+                else:
+                    st.info("Circuit records are unavailable.")
+            else:
+                st.info("Circuit-name column is unavailable.")
+        with quality_right:
+            st.markdown("**Data Completeness by Key Field**")
+            key_fields = [c for c in ["season_year", "event_id", "session_type", "rider_name", "position", "points", "circuit_name"] if c in raw_df.columns]
+            if key_fields and len(raw_df):
+                completeness = pd.DataFrame({"field": key_fields, "complete_pct": [round(raw_df[c].notna().mean() * 100, 2) for c in key_fields]})
+                standard_chart(px.bar(completeness.sort_values("complete_pct"), x="complete_pct", y="field", orientation="h", range_x=[0, 100], text="complete_pct", labels={"complete_pct": "Non-missing values (%)", "field": "Data Field"}))
+            else:
+                st.info("No key fields are available for completeness analysis.")
+
     with tab_live:
         # =========================================================
         # LIVE TIMING — HOME DASHBOARD SECTION
