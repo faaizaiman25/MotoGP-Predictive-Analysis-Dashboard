@@ -1,0 +1,14 @@
+pandas
+numpy
+pyspark
+sqlalchemy
+psycopg[binary]
+scikit-learn
+xgboost
+joblib
+streamlit
+plotly
+pillow
+requests
+pyarrow
+openpyxl

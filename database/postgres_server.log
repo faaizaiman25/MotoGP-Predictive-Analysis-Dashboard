@@ -1,0 +1,88 @@
+2026-11-10 23:14:45.630 +08 [27756] LOG:  starting PostgreSQL 18.6 on x86_64-windows, compiled by msvc-19.44.35229, 64-bit
+2026-11-10 23:14:45.634 +08 [27756] LOG:  listening on IPv6 address "::1", port 5432
+2026-11-10 23:14:45.634 +08 [27756] LOG:  listening on IPv4 address "127.0.0.1", port 5432
+2026-11-10 23:14:45.750 +08 [14880] LOG:  database system was shut down at 2026-11-10 23:14:10 +08
+2026-11-10 23:14:45.757 +08 [27756] LOG:  database system is ready to accept connections
+2026-11-10 23:19:45.744 +08 [51964] LOG:  checkpoint starting: time
+2026-11-10 23:19:50.504 +08 [51964] LOG:  checkpoint complete: wrote 43 buffers (0.3%), wrote 3 SLRU buffers; 0 WAL file(s) added, 0 removed, 0 recycled; write=4.710 s, sync=0.031 s, total=4.761 s; sync files=11, longest=0.005 s, average=0.003 s; distance=341 kB, estimate=341 kB; lsn=0/1848D50, redo lsn=0/1848CF8
+2026-11-10 23:29:45.525 +08 [51964] LOG:  checkpoint starting: time
+2026-11-10 23:30:20.457 +08 [22756] ERROR:  database "motogp_fyp" already exists
+2026-11-10 23:30:20.457 +08 [22756] STATEMENT:  CREATE DATABASE motogp_fyp;
+2026-11-10 23:31:35.301 +08 [51964] LOG:  checkpoint complete: wrote 994 buffers (6.1%), wrote 1 SLRU buffers; 1 WAL file(s) added, 0 removed, 0 recycled; write=109.078 s, sync=0.560 s, total=109.777 s; sync files=302, longest=0.031 s, average=0.002 s; distance=4672 kB, estimate=4672 kB; lsn=0/1CD90C0, redo lsn=0/1CD9030
+2026-11-11 00:54:43.206 +08 [50312] ERROR:  relation "pgagent.pga_job" does not exist at character 15
+2026-11-11 00:54:43.206 +08 [50312] STATEMENT:  SELECT * FROM pgagent.pga_job
+2026-11-11 00:54:45.498 +08 [51964] LOG:  checkpoint starting: time
+2026-11-11 00:54:45.645 +08 [51964] LOG:  checkpoint complete: wrote 1 buffers (0.0%), wrote 0 SLRU buffers; 0 WAL file(s) added, 0 removed, 0 recycled; write=0.110 s, sync=0.003 s, total=0.150 s; sync files=1, longest=0.003 s, average=0.003 s; distance=0 kB, estimate=4205 kB; lsn=0/1CD9330, redo lsn=0/1CD92D8
+2026-11-11 00:59:45.665 +08 [51964] LOG:  checkpoint starting: time
+2026-11-11 00:59:45.861 +08 [51964] LOG:  checkpoint complete: wrote 1 buffers (0.0%), wrote 0 SLRU buffers; 0 WAL file(s) added, 0 removed, 0 recycled; write=0.117 s, sync=0.003 s, total=0.196 s; sync files=1, longest=0.003 s, average=0.003 s; distance=8 kB, estimate=3785 kB; lsn=0/1CDB3C0, redo lsn=0/1CDB368
+2026-11-11 01:07:47.877 +08 [14448] ERROR:  relation "country" does not exist
+2026-11-11 01:07:47.877 +08 [14448] STATEMENT:  CREATE TABLE rider (
+	    rider_id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+	    rider_name VARCHAR(100) UNIQUE NOT NULL,
+	    country_id BIGINT NOT NULL,
+	    CONSTRAINT fk_rider_country
+	        FOREIGN KEY (country_id)
+	        REFERENCES country(country_id)
+	)
+2026-11-11 01:09:29.249 +08 [14448] ERROR:  syntax error at or near "CONSTRAINT" at character 7
+2026-11-11 01:09:29.249 +08 [14448] STATEMENT:  
+	    CONSTRAINT fk_rider_country
+2026-11-11 01:09:35.765 +08 [14448] ERROR:  syntax error at or near "CONSTRAINT" at character 7
+2026-11-11 01:09:35.765 +08 [14448] STATEMENT:  
+	    CONSTRAINT fk_rider_country
+2026-11-11 01:09:45.875 +08 [51964] LOG:  checkpoint starting: time
+2026-11-11 01:09:50.209 +08 [51964] LOG:  checkpoint complete: wrote 38 buffers (0.2%), wrote 1 SLRU buffers; 0 WAL file(s) added, 0 removed, 0 recycled; write=4.221 s, sync=0.090 s, total=4.336 s; sync files=37, longest=0.005 s, average=0.003 s; distance=204 kB, estimate=3427 kB; lsn=0/1D0E5A8, redo lsn=0/1D0E550
+2026-11-11 01:14:55.159 +08 [14448] ERROR:  syntax error at or near "CONSTRAINT" at character 1
+2026-11-11 01:14:55.159 +08 [14448] STATEMENT:  CONSTRAINT fk_results_assignment
+	        FOREIGN KEY (assignment_id)
+	        REFERENCES public.rider_team_assignment(assignment_id),
+2026-11-11 01:14:56.783 +08 [14448] ERROR:  syntax error at or near "CONSTRAINT" at character 1
+2026-11-11 01:14:56.783 +08 [14448] STATEMENT:  CONSTRAINT fk_results_assignment
+	        FOREIGN KEY (assignment_id)
+	        REFERENCES public.rider_team_assignment(assignment_id),
+2026-11-11 01:14:57.018 +08 [14448] ERROR:  syntax error at or near "CONSTRAINT" at character 1
+2026-11-11 01:14:57.018 +08 [14448] STATEMENT:  CONSTRAINT fk_results_assignment
+	        FOREIGN KEY (assignment_id)
+	        REFERENCES public.rider_team_assignment(assignment_id),
+2026-11-11 01:14:57.361 +08 [14448] ERROR:  syntax error at or near "CONSTRAINT" at character 1
+2026-11-11 01:14:57.361 +08 [14448] STATEMENT:  CONSTRAINT fk_results_assignment
+	        FOREIGN KEY (assignment_id)
+	        REFERENCES public.rider_team_assignment(assignment_id),
+2026-11-11 01:19:45.223 +08 [51964] LOG:  checkpoint starting: time
+2026-11-11 01:19:56.450 +08 [51964] LOG:  checkpoint complete: wrote 100 buffers (0.6%), wrote 1 SLRU buffers; 0 WAL file(s) added, 0 removed, 0 recycled; write=11.014 s, sync=0.186 s, total=11.228 s; sync files=85, longest=0.006 s, average=0.003 s; distance=635 kB, estimate=3148 kB; lsn=0/1DAD220, redo lsn=0/1DAD190
+2026-11-11 01:29:45.477 +08 [51964] LOG:  checkpoint starting: time
+2026-11-11 01:29:45.623 +08 [51964] LOG:  checkpoint complete: wrote 1 buffers (0.0%), wrote 0 SLRU buffers; 0 WAL file(s) added, 0 removed, 0 recycled; write=0.117 s, sync=0.003 s, total=0.147 s; sync files=1, longest=0.003 s, average=0.003 s; distance=8 kB, estimate=2834 kB; lsn=0/1DAF3C0, redo lsn=0/1DAF368
+2026-11-11 01:29:58.647 +08 [29476] ERROR:  syntax error at or near "AS" at character 152
+2026-11-11 01:29:58.647 +08 [29476] STATEMENT:  (SELECT COUNT(*)
+	     FROM information_schema.table_constraints
+	     WHERE constraint_schema = 'public'
+	       AND constraint_type = 'FOREIGN KEY') AS total_foreign_keys
+2026-11-11 01:30:03.174 +08 [29476] ERROR:  syntax error at or near "AS" at character 152
+2026-11-11 01:30:03.174 +08 [29476] STATEMENT:  (SELECT COUNT(*)
+	     FROM information_schema.table_constraints
+	     WHERE constraint_schema = 'public'
+	       AND constraint_type = 'FOREIGN KEY') AS total_foreign_keys
+2026-11-11 01:30:09.854 +08 [29476] ERROR:  syntax error at or near "AS" at character 152
+2026-11-11 01:30:09.854 +08 [29476] STATEMENT:  (SELECT COUNT(*)
+	     FROM information_schema.table_constraints
+	     WHERE constraint_schema = 'public'
+	       AND constraint_type = 'FOREIGN KEY') AS total_foreign_keys
+2026-11-11 01:39:45.647 +08 [51964] LOG:  checkpoint starting: time
+2026-11-11 01:39:46.238 +08 [51964] LOG:  checkpoint complete: wrote 5 buffers (0.0%), wrote 0 SLRU buffers; 0 WAL file(s) added, 0 removed, 0 recycled; write=0.562 s, sync=0.008 s, total=0.592 s; sync files=2, longest=0.005 s, average=0.004 s; distance=29 kB, estimate=2553 kB; lsn=0/1DB6990, redo lsn=0/1DB6938
+2026-11-11 01:44:45.246 +08 [51964] LOG:  checkpoint starting: time
+2026-11-11 01:44:45.417 +08 [51964] LOG:  checkpoint complete: wrote 1 buffers (0.0%), wrote 0 SLRU buffers; 0 WAL file(s) added, 0 removed, 0 recycled; write=0.127 s, sync=0.004 s, total=0.169 s; sync files=1, longest=0.004 s, average=0.004 s; distance=6 kB, estimate=2299 kB; lsn=0/1DB81D0, redo lsn=0/1DB8178
+2026-11-11 02:09:45.458 +08 [51964] LOG:  checkpoint starting: time
+2026-11-11 02:09:48.202 +08 [51964] LOG:  checkpoint complete: wrote 24 buffers (0.1%), wrote 1 SLRU buffers; 0 WAL file(s) added, 0 removed, 0 recycled; write=2.646 s, sync=0.043 s, total=2.744 s; sync files=17, longest=0.010 s, average=0.003 s; distance=15 kB, estimate=2070 kB; lsn=0/1DBBE40, redo lsn=0/1DBBDB0
+2026-11-11 02:14:45.203 +08 [51964] LOG:  checkpoint starting: time
+2026-11-11 02:15:02.689 +08 [51964] LOG:  checkpoint complete: wrote 157 buffers (1.0%), wrote 1 SLRU buffers; 0 WAL file(s) added, 0 removed, 0 recycled; write=17.321 s, sync=0.143 s, total=17.487 s; sync files=47, longest=0.007 s, average=0.004 s; distance=1885 kB, estimate=2052 kB; lsn=0/2019370, redo lsn=0/1F93258
+2026-11-11 02:19:45.704 +08 [51964] LOG:  checkpoint starting: time
+2026-11-11 02:19:47.424 +08 [51964] LOG:  checkpoint complete: wrote 15 buffers (0.1%), wrote 1 SLRU buffers; 0 WAL file(s) added, 0 removed, 1 recycled; write=1.662 s, sync=0.029 s, total=1.720 s; sync files=10, longest=0.006 s, average=0.003 s; distance=560 kB, estimate=1902 kB; lsn=0/201F380, redo lsn=0/201F328
+2026-11-11 07:04:52.225 +08 [27756] LOG:  could not reserve shared memory region (addr=00000241AB550000) for child 0000000000001538: error code 487
+2026-11-11 20:44:51.472 +08 [51964] LOG:  checkpoint starting: time
+2026-11-11 20:44:51.632 +08 [51964] LOG:  checkpoint complete: wrote 1 buffers (0.0%), wrote 0 SLRU buffers; 0 WAL file(s) added, 0 removed, 0 recycled; write=0.109 s, sync=0.003 s, total=0.163 s; sync files=1, longest=0.003 s, average=0.003 s; distance=8 kB, estimate=1713 kB; lsn=0/2021550, redo lsn=0/20214F8
+2026-11-13 14:37:27.925 +08 [27756] LOG:  client backend (PID 13356) was terminated by exception 0xC000013A
+2026-11-13 14:37:27.925 +08 [27756] DETAIL:  Failed process was running: ROLLBACK
+2026-11-13 14:37:27.925 +08 [27756] HINT:  See C include file "ntstatus.h" for a description of the hexadecimal value.
+2026-11-13 14:37:27.925 +08 [27756] LOG:  terminating any other active server processes
+2026-11-13 14:37:27.954 +08 [27756] LOG:  received fast shutdown request
+^C

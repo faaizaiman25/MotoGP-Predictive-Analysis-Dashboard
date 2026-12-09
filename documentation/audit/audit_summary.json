@@ -1,0 +1,31 @@
+{
+    "filename": "motogp_historical_2020_2026.csv",
+    "total_records": 4665,
+    "total_columns": 20,
+    "file_size_bytes": 1198088,
+    "duplicate_records": 0,
+    "unique_riders": 51,
+    "missing_values_total": 899,
+    "columns": [
+        "season_year",
+        "event_name",
+        "event_id",
+        "session_id",
+        "session_type",
+        "session_date",
+        "circuit_name",
+        "rider_name",
+        "rider_number",
+        "country",
+        "team_name",
+        "constructor_name",
+        "position",
+        "points",
+        "average_speed_kmh",
+        "total_laps",
+        "race_time",
+        "gap_to_winner",
+        "gap_to_previous",
+        "status"
+    ]
+}

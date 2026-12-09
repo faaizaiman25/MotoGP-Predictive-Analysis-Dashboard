@@ -1,0 +1,42 @@
+
+name: motogp-fyp-new
+
+services:
+  namenode:
+    image: apache/hadoop:3.5.0
+    hostname: namenode
+    command: ["hdfs", "namenode"]
+    ports:
+      - "9870:9870"
+      - "8020:8020"
+    volumes:
+      - motogp_new_namenode:/opt/hadoop/data/dfs/name
+      - ./hive/conf/core-site.xml:/opt/hadoop/etc/hadoop/core-site.xml:ro
+      - ./hive/conf/hdfs-site.xml:/opt/hadoop/etc/hadoop/hdfs-site.xml:ro
+    networks:
+      - motogp_new_network
+    restart: unless-stopped
+
+  datanode:
+    image: apache/hadoop:3.5.0
+    hostname: datanode
+    command: ["hdfs", "datanode"]
+    depends_on:
+      - namenode
+    ports:
+      - "9864:9864"
+    volumes:
+      - motogp_new_datanode:/opt/hadoop/data/dfs/data
+      - ./hive/conf/core-site.xml:/opt/hadoop/etc/hadoop/core-site.xml:ro
+      - ./hive/conf/hdfs-site.xml:/opt/hadoop/etc/hadoop/hdfs-site.xml:ro
+    networks:
+      - motogp_new_network
+    restart: unless-stopped
+
+volumes:
+  motogp_new_namenode:
+  motogp_new_datanode:
+
+networks:
+  motogp_new_network:
+    driver: bridge

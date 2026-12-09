@@ -1,0 +1,921 @@
+import streamlit as st
+import pandas as pd
+import numpy as np
+import plotly.express as px
+import plotly.graph_objects as go
+import joblib
+import unicodedata
+import re
+import json
+from pathlib import Path
+import sys
+from datetime import datetime
+
+# =========================================================
+# PROJECT CONFIGURATION
+# =========================================================
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
+
+from etl.hive_connector import HiveConnector
+
+st.set_page_config(
+    page_title="MotoGP Predictive Analytics",
+    page_icon="🏁",
+    layout="wide",
+    initial_sidebar_state="expanded"
+)
+
+CSS_PATH = PROJECT_ROOT / "dashboard" / "assets" / "style.css"
+if CSS_PATH.exists():
+    with open(CSS_PATH, "r", encoding="utf-8-sig") as css_file:
+        st.markdown(f"<style>{css_file.read()}</style>", unsafe_allow_html=True)
+
+MODEL_PATH = PROJECT_ROOT / "machine_learning" / "models" / "best_model.joblib"
+EXCLUDED_SESSION_IDS = [
+    "ee5f8b4a-0910-469d-98f0-19b3769cd6d2",
+    "c95eb694-faee-43ce-a5f0-7142acf8685e",
+    "58452c1f-d739-49be-a3aa-046010b64ff1",
+]
+
+PAGES = {
+    "A. MotoGP Performance & Race Analysis": [
+        "01. Home Dashboard",
+        "02. Individual Rider Analysis",
+        "03. Team Analysis",
+        "04. Constructor Analysis",
+        "05. Race Results",
+        "06. Circuit Analysis",
+    ],
+    "B. Data Engineering & Analytics": [
+        "07. Big Data Processing",
+        "08. Data Warehouse",
+        "09. Trend Analysis",
+    ],
+    "C. Machine Learning": [
+        "10. Race Prediction",
+        "11. Machine Learning",
+        "12. Model Evaluation",
+        "13. Latest Results (2026)",
+    ],
+}
+
+# =========================================================
+# DATA ACCESS
+# =========================================================
+@st.cache_data(ttl=300, show_spinner=False)
+def load_hive_view(view_name):
+    connector = HiveConnector()
+    df = connector.read_sql(f"SELECT * FROM motogp_dw.{view_name}")
+    df.columns = [str(c).split(".")[-1] for c in df.columns]
+    return df
+
+@st.cache_data(ttl=300, show_spinner=False)
+def load_hive_results():
+    connector = HiveConnector()
+    df = connector.get_results()
+    df.columns = [str(c).split(".")[-1] for c in df.columns]
+    return df
+
+@st.cache_data(ttl=300, show_spinner=False)
+def load_latest_results():
+    connector = HiveConnector()
+    df = connector.get_latest_results()
+    df.columns = [str(c).split(".")[-1] for c in df.columns]
+    return df
+
+@st.cache_data(ttl=300, show_spinner=False)
+def load_latest_view(view_name):
+    allowed_views = {
+        "vw_latest_rider_performance",
+        "vw_latest_team_performance",
+        "vw_latest_constructor_performance",
+        "vw_latest_event_performance",
+        "vw_latest_session_performance",
+    }
+    if view_name not in allowed_views:
+        raise ValueError(f"Unsupported Latest Results view: {view_name}")
+    connector = HiveConnector()
+    df = connector.read_sql(f"SELECT * FROM motogp_dw.{view_name}")
+    df.columns = [str(c).split(".")[-1] for c in df.columns]
+    return df
+
+@st.cache_resource
+def load_model():
+    return joblib.load(MODEL_PATH)
+
+def normalize_rider_name(name):
+    name = unicodedata.normalize("NFKD", str(name))
+    name = "".join(c for c in name if not unicodedata.combining(c))
+    return re.sub(r"[^a-z0-9]", "", name.lower())
+
+RIDER_IMAGE_DIR = PROJECT_ROOT / "dashboard" / "assets" / "riders"
+RIDER_IMAGE_MAP = {
+    normalize_rider_name(p.stem): p
+    for p in RIDER_IMAGE_DIR.glob("*")
+    if p.suffix.lower() in [".png", ".jpg", ".jpeg"]
+} if RIDER_IMAGE_DIR.exists() else {}
+
+def get_rider_image(name):
+    return RIDER_IMAGE_MAP.get(normalize_rider_name(name))
+
+def fmt(value):
+    try:
+        return f"{float(value):,.0f}"
+    except (TypeError, ValueError):
+        return "0"
+
+def metric_or_zero(df, column, operation="sum"):
+    if column not in df.columns or df.empty:
+        return 0
+    values = pd.to_numeric(df[column], errors="coerce")
+    if operation == "mean":
+        return values.mean()
+    if operation == "nunique":
+        return df[column].nunique()
+    return values.sum()
+
+def show_table(df, columns=None):
+    if df is None or df.empty:
+        st.info("No records are available for this selection.")
+    else:
+        if columns:
+            columns = [c for c in columns if c in df.columns]
+            df = df[columns]
+        st.dataframe(df, use_container_width=True, hide_index=True)
+
+def add_download_csv(df, filename, label="Download CSV"):
+    if df is not None and not df.empty:
+        st.download_button(
+            label,
+            data=df.to_csv(index=False).encode("utf-8-sig"),
+            file_name=filename,
+            mime="text/csv"
+        )
+
+def standard_chart(fig, height=430):
+    fig.update_layout(
+        height=height,
+        margin=dict(l=20, r=20, t=65, b=20),
+        legend_title_text=""
+    )
+    st.plotly_chart(fig, use_container_width=True)
+
+# =========================================================
+# LOAD HIVE AND MODEL
+# =========================================================
+st.title("🏁 MotoGP Predictive Analytics Dashboard")
+st.caption("Sports Performance Analysis & Race Outcome Prediction | 2020–2026")
+
+try:
+    with st.spinner("Connecting to MotoGP Hive Data Warehouse..."):
+        season_df = load_hive_view("vw_season_performance")
+        rider_df = load_hive_view("vw_rider_performance")
+        constructor_df = load_hive_view("vw_constructor_performance")
+        team_df = load_hive_view("vw_team_performance")
+        circuit_df = load_hive_view("vw_circuit_performance")
+        session_df = load_hive_view("vw_session_performance")
+        raw_df = load_hive_results()
+    model = load_model() if MODEL_PATH.exists() else None
+except Exception as error:
+    st.error("Unable to load Hive data or the Machine Learning model.")
+    st.exception(error)
+    st.stop()
+
+# =========================================================
+# DATA PREPARATION
+# =========================================================
+for col in ["position", "points", "season_year", "average_speed_kmh", "total_laps"]:
+    if col in raw_df.columns:
+        raw_df[col] = pd.to_numeric(raw_df[col], errors="coerce")
+
+if "session_date" in raw_df.columns:
+    raw_df["session_date"] = pd.to_datetime(raw_df["session_date"], errors="coerce")
+
+valid_df = raw_df.copy()
+if "session_id" in valid_df.columns:
+    valid_df = valid_df[~valid_df["session_id"].isin(EXCLUDED_SESSION_IDS)]
+if "position" in valid_df.columns:
+    valid_df = valid_df[valid_df["position"].notna()]
+if "season_year" in valid_df.columns:
+    valid_df = valid_df[valid_df["season_year"].notna()]
+
+# Normalize numeric fields in Hive aggregate views where available.
+for frame in [season_df, rider_df, constructor_df, team_df, circuit_df, session_df]:
+    for col in frame.columns:
+        if col in ["season_year", "total_points", "total_entries", "total_riders",
+                   "podium_finishes", "average_position"]:
+            frame[col] = pd.to_numeric(frame[col], errors="coerce")
+
+# =========================================================
+# GLOBAL FILTERS / SIDEBAR
+# =========================================================
+st.sidebar.title("🏍️ MotoGP Navigation")
+all_pages = []
+for section, pages in PAGES.items():
+    st.sidebar.markdown(f"**{section}**")
+    all_pages.extend(pages)
+
+page = st.sidebar.radio("Select Dashboard", all_pages, label_visibility="collapsed")
+st.sidebar.divider()
+st.sidebar.caption("Data Source: Apache Hive Data Warehouse")
+st.sidebar.caption("Prediction Model: Decision Tree" if model is not None else "Prediction Model: Not loaded")
+st.sidebar.caption(f"Data records: {len(raw_df):,}")
+if st.sidebar.button("Refresh Hive Data"):
+    st.cache_data.clear()
+    st.rerun()
+
+# Latest Results are loaded on demand, not during every dashboard startup.
+# This prevents six additional Hive queries from delaying the 12 historical pages.
+latest_pages = ["08. Data Warehouse", "13. Latest Results (2026)"]
+if page in latest_pages:
+    try:
+        with st.spinner("Loading Latest Results from Hive..."):
+            latest_raw_df = load_latest_results()
+            latest_rider_df = load_latest_view("vw_latest_rider_performance")
+            latest_team_df = load_latest_view("vw_latest_team_performance")
+            latest_constructor_df = load_latest_view("vw_latest_constructor_performance")
+            latest_event_df = load_latest_view("vw_latest_event_performance")
+            latest_session_df = load_latest_view("vw_latest_session_performance")
+
+        for col in ["season_year", "position", "rider_number", "total_laps", "top_speed"]:
+            if col in latest_raw_df.columns:
+                latest_raw_df[col] = pd.to_numeric(latest_raw_df[col], errors="coerce")
+
+        if "session_date" in latest_raw_df.columns:
+            latest_raw_df["session_date"] = pd.to_datetime(
+                latest_raw_df["session_date"], errors="coerce"
+            )
+
+        valid_latest_df = latest_raw_df[
+            latest_raw_df["session_type"].isin(["RAC", "SPR"])
+        ].copy() if "session_type" in latest_raw_df.columns else latest_raw_df.copy()
+
+    except Exception as error:
+        st.error("Unable to load Latest Results from Hive.")
+        st.exception(error)
+        st.stop()
+
+# =========================================================
+# 01 HOME DASHBOARD
+# =========================================================
+if page == "01. Home Dashboard":
+    st.header("Championship Overview")
+    total_riders = raw_df["rider_name"].nunique() if "rider_name" in raw_df else 0
+    total_events = raw_df["event_id"].nunique() if "event_id" in raw_df else 0
+    total_points = metric_or_zero(valid_df, "points")
+    total_podiums = int((valid_df["position"] <= 3).sum()) if "position" in valid_df else 0
+    total_seasons = int(valid_df["season_year"].nunique()) if "season_year" in valid_df else 0
+
+    k1, k2, k3, k4, k5, k6 = st.columns(6)
+    k1.metric("Records", fmt(len(raw_df)))
+    k2.metric("Riders", fmt(total_riders))
+    k3.metric("Events", fmt(total_events))
+    k4.metric("Seasons", fmt(total_seasons))
+    k5.metric("Championship Points", fmt(total_points))
+    k6.metric("Podium Finishes", fmt(total_podiums))
+
+    st.divider()
+    if "season_year" in season_df and "total_points" in season_df:
+        left, right = st.columns(2)
+        with left:
+            st.subheader("Championship Points by Season")
+            d = season_df.sort_values("season_year")
+            standard_chart(px.bar(d, x="season_year", y="total_points", text="total_points",
+                                  labels={"season_year": "Season", "total_points": "Points"}))
+        with right:
+            st.subheader("Race vs Sprint Distribution")
+            if {"session_type", "total_entries"}.issubset(session_df.columns):
+                standard_chart(px.pie(session_df, names="session_type", values="total_entries", hole=.55))
+    st.subheader("Championship Points Trend — Area Chart")
+    if {"season_year", "total_points"}.issubset(season_df.columns):
+        standard_chart(px.area(season_df.sort_values("season_year"), x="season_year",
+                               y="total_points", markers=True))
+    st.subheader("Rider Performance — Bubble Chart")
+    if {"rider_name", "total_points", "total_entries", "podium_finishes"}.issubset(rider_df.columns):
+        bubbles = rider_df.groupby("rider_name", as_index=False).agg(
+            total_points=("total_points", "sum"),
+            total_entries=("total_entries", "sum"),
+            podium_finishes=("podium_finishes", "sum")
+        )
+        standard_chart(px.scatter(
+            bubbles, x="total_entries", y="total_points", size="podium_finishes",
+            color="podium_finishes", hover_name="rider_name", size_max=42,
+            labels={"total_entries": "Entries", "total_points": "Points",
+                    "podium_finishes": "Podiums"}
+        ))
+    st.subheader("Top 10 Riders")
+    if "rider_name" in rider_df and "total_points" in rider_df:
+        top = rider_df.groupby("rider_name", as_index=False).agg(
+            total_points=("total_points", "sum")
+        ).sort_values("total_points", ascending=False).head(10)
+        standard_chart(px.bar(top.sort_values("total_points"), x="total_points",
+                              y="rider_name", orientation="h"))
+
+# =========================================================
+# 02 INDIVIDUAL RIDER ANALYSIS
+# =========================================================
+elif page == "02. Individual Rider Analysis":
+    st.header("Individual Rider Analysis")
+    riders = sorted(rider_df["rider_name"].dropna().unique()) if "rider_name" in rider_df else []
+    if not riders:
+        st.warning("Rider data is unavailable.")
+    else:
+        chosen = st.selectbox("Select Rider", riders)
+        history = valid_df[valid_df["rider_name"] == chosen].copy()
+        seasons = sorted(history["season_year"].dropna().astype(int).unique())
+        c1, c2 = st.columns(2)
+        with c1:
+            selected_seasons = st.multiselect("Season", seasons, default=seasons)
+        with c2:
+            selected_sessions = st.multiselect("Session", ["RAC", "SPR"], default=["RAC", "SPR"])
+        history = history[
+            history["season_year"].isin(selected_seasons)
+            & history["session_type"].isin(selected_sessions)
+        ]
+        profile = rider_df[rider_df["rider_name"] == chosen]
+        entries = metric_or_zero(profile, "total_entries")
+        points = metric_or_zero(profile, "total_points")
+        podiums = metric_or_zero(profile, "podium_finishes")
+        avg_pos = metric_or_zero(profile.assign(
+            weighted=profile["average_position"] * profile["total_entries"]
+        ), "weighted") / entries if entries else np.nan
+        img = get_rider_image(chosen)
+        p1, p2 = st.columns([1, 3])
+        with p1:
+            if img:
+                st.image(str(img), use_container_width=True)
+        with p2:
+            st.subheader(chosen)
+            a, b, c, d = st.columns(4)
+            a.metric("Points", fmt(points))
+            b.metric("Entries", fmt(entries))
+            c.metric("Podiums", fmt(podiums))
+            d.metric("Avg Position", f"{avg_pos:.2f}" if pd.notna(avg_pos) else "N/A")
+
+        if history.empty:
+            st.info("No rider records for the selected filters.")
+        else:
+            by_season = history.groupby("season_year", as_index=False).agg(
+                points=("points", "sum"),
+                avg_position=("position", "mean"),
+                wins=("position", lambda x: (x == 1).sum()),
+                podiums=("position", lambda x: (x <= 3).sum())
+            )
+            st.subheader("Championship Points Trend")
+            standard_chart(px.line(by_season, x="season_year", y="points", markers=True))
+            st.subheader("Wins and Podiums by Season")
+            standard_chart(px.bar(by_season, x="season_year", y=["wins", "podiums"], barmode="group"))
+
+            st.subheader("Rider KPI Radar")
+            radar_values = {
+                "Points": points,
+                "Podiums": podiums,
+                "Wins": int((history["position"] == 1).sum()),
+                "Top 10": int((history["position"] <= 10).sum()),
+                "Entries": len(history)
+            }
+            radar = pd.DataFrame({"KPI": list(radar_values.keys()), "Value": list(radar_values.values())})
+            # Min-max scale only for visual comparison; raw values remain in hover.
+            max_value = max(radar["Value"].max(), 1)
+            radar["Normalized"] = radar["Value"] / max_value * 100
+            fig = px.line_polar(radar, r="Normalized", theta="KPI", line_close=True,
+                                hover_data={"Value": True, "Normalized": False})
+            fig.update_traces(fill="toself")
+            standard_chart(fig)
+
+            st.subheader("Finishing Position — Box and Whisker")
+            standard_chart(px.box(history, x="session_type", y="position", color="session_type",
+                                  points="all", labels={"position": "Finishing Position"}))
+            st.subheader("Finishing Position Histogram")
+            standard_chart(px.histogram(history, x="position", nbins=20,
+                                         labels={"position": "Finishing Position"}))
+            st.subheader("Average Speed by Season")
+            speed = history[history["average_speed_kmh"] > 0].groupby("season_year", as_index=False).agg(
+                average_speed=("average_speed_kmh", "mean")
+            )
+            if not speed.empty:
+                standard_chart(px.line(speed, x="season_year", y="average_speed", markers=True))
+            st.subheader("Circuit Performance")
+            circuits = history.groupby("circuit_name", as_index=False).agg(
+                points=("points", "sum"), avg_position=("position", "mean"),
+                entries=("position", "count")
+            ).sort_values("points", ascending=False).head(15)
+            standard_chart(px.bar(circuits.sort_values("points"), x="points", y="circuit_name",
+                                  orientation="h", hover_data=["avg_position", "entries"]))
+            add_download_csv(history, f"{normalize_rider_name(chosen)}_rider_history.csv")
+            show_table(by_season)
+
+# =========================================================
+# 03 TEAM ANALYSIS
+# =========================================================
+elif page == "03. Team Analysis":
+    st.header("Team Performance Analysis")
+    if {"team_name", "total_points"}.issubset(team_df.columns):
+        teams = team_df.groupby("team_name", as_index=False).agg(
+            total_points=("total_points", "sum"),
+            total_entries=("total_entries", "sum") if "total_entries" in team_df else ("total_points", "count")
+        ).sort_values("total_points", ascending=False)
+        st.subheader("Team Championship Ranking")
+        standard_chart(px.bar(teams, x="team_name", y="total_points"))
+        st.subheader("Team Points Treemap")
+        standard_chart(px.treemap(teams, path=["team_name"], values="total_points"))
+        st.subheader("Team Performance Bubble Chart")
+        standard_chart(px.scatter(teams, x="total_entries", y="total_points",
+                                  size="total_points", hover_name="team_name", size_max=50))
+        show_table(teams)
+        add_download_csv(teams, "motogp_team_analysis.csv")
+    else:
+        st.warning("Required team fields are not available in the Hive team view.")
+
+# =========================================================
+# 04 CONSTRUCTOR ANALYSIS
+# =========================================================
+elif page == "04. Constructor Analysis":
+    st.header("Constructor Performance Analysis")
+    if {"constructor_name", "total_points"}.issubset(constructor_df.columns):
+        constructors = constructor_df.groupby("constructor_name", as_index=False).agg(
+            total_points=("total_points", "sum"),
+            total_entries=("total_entries", "sum") if "total_entries" in constructor_df else ("total_points", "count")
+        ).sort_values("total_points", ascending=False)
+        st.subheader("Constructor Championship Ranking")
+        standard_chart(px.bar(constructors, x="constructor_name", y="total_points"))
+        st.subheader("Constructor Pareto Analysis")
+        pareto = constructors.copy()
+        total = pareto["total_points"].sum()
+        pareto["cumulative_percentage"] = (
+            pareto["total_points"].cumsum() / total * 100 if total else 0
+        )
+        fig = go.Figure()
+        fig.add_bar(x=pareto["constructor_name"], y=pareto["total_points"], name="Points")
+        fig.add_scatter(x=pareto["constructor_name"], y=pareto["cumulative_percentage"],
+                        name="Cumulative %", yaxis="y2", mode="lines+markers")
+        fig.update_layout(yaxis2=dict(overlaying="y", side="right", range=[0, 100],
+                                      title="Cumulative Percentage"))
+        standard_chart(fig)
+        show_table(constructors)
+        add_download_csv(constructors, "motogp_constructor_analysis.csv")
+    else:
+        st.warning("Required constructor fields are not available.")
+
+# =========================================================
+# 05 RACE RESULTS
+# =========================================================
+elif page == "05. Race Results":
+    st.header("Race Results Explorer")
+    data = valid_df.copy()
+    f1, f2, f3 = st.columns(3)
+    years = sorted(data["season_year"].dropna().astype(int).unique())
+    with f1:
+        year = st.selectbox("Season", ["All"] + years)
+    with f2:
+        session = st.selectbox("Session", ["All", "RAC", "SPR"])
+    with f3:
+        event_options = sorted(data["event_name"].dropna().unique()) if "event_name" in data else []
+        event = st.selectbox("Event", ["All"] + event_options)
+    if year != "All":
+        data = data[data["season_year"] == year]
+    if session != "All":
+        data = data[data["session_type"] == session]
+    if event != "All":
+        data = data[data["event_name"] == event]
+    st.metric("Filtered Result Records", fmt(len(data)))
+    if "session_date" in data and "points" in data:
+        timeline = data.groupby("session_date", as_index=False).agg(points=("points", "sum")).dropna()
+        st.subheader("Race Timeline")
+        if not timeline.empty:
+            standard_chart(px.line(timeline, x="session_date", y="points", markers=True))
+    if {"session_type", "rider_name"}.issubset(data.columns):
+        st.subheader("Session Type Distribution")
+        counts = data["session_type"].value_counts().rename_axis("session_type").reset_index(name="records")
+        standard_chart(px.pie(counts, names="session_type", values="records", hole=.45))
+    st.subheader("Race Classification")
+    result_cols = ["season_year", "event_name", "session_type", "rider_name",
+                   "constructor_name", "position", "points", "status"]
+    show_table(data.sort_values(["session_date", "position"], na_position="last")
+               if "session_date" in data else data, result_cols)
+    add_download_csv(data, "motogp_filtered_race_results.csv")
+
+# =========================================================
+# 06 CIRCUIT ANALYSIS
+# =========================================================
+elif page == "06. Circuit Analysis":
+    st.header("Circuit Performance Analysis")
+    if "circuit_name" in valid_df:
+        circuits = valid_df.groupby("circuit_name", as_index=False).agg(
+            total_points=("points", "sum"),
+            average_position=("position", "mean"),
+            total_entries=("position", "count"),
+            average_speed=("average_speed_kmh", "mean")
+        ).sort_values("total_points", ascending=False)
+        st.subheader("Points by Circuit")
+        standard_chart(px.bar(circuits.head(15).sort_values("total_points"),
+                              x="total_points", y="circuit_name", orientation="h"))
+        st.subheader("Circuit Performance Scatter Plot")
+        standard_chart(px.scatter(circuits, x="average_position", y="total_points",
+                                  size="total_entries", color="average_speed",
+                                  hover_name="circuit_name", size_max=45))
+        show_table(circuits)
+        add_download_csv(circuits, "motogp_circuit_analysis.csv")
+    else:
+        st.warning("Circuit data is unavailable.")
+
+# =========================================================
+# 07 BIG DATA PROCESSING
+# =========================================================
+elif page == "07. Big Data Processing":
+    st.header("Big Data Processing & ETL Monitoring")
+    st.markdown("**Project pipeline:** MotoGP API / Raw CSV → Python Extract → Transform → Hive Data Warehouse → Analytics Dashboard")
+    stages = pd.DataFrame({
+        "Stage": ["Extract", "Transform", "Load", "Analyze", "Visualize"],
+        "Description": [
+            "Collect MotoGP historical records",
+            "Clean, normalize and prepare data",
+            "Load transformed records into Hive",
+            "Create Hive views and calculate KPIs",
+            "Present interactive analytics in Streamlit"
+        ],
+        "Technology": ["Python / API", "Pandas / NumPy", "HDFS / Hive", "Hive SQL", "Streamlit / Plotly"]
+    })
+    st.subheader("ETL Workflow")
+    standard_chart(px.funnel(stages, x=[len(raw_df)] * len(stages), y="Stage",
+                             title="ETL and Analytics Stages"))
+    st.subheader("Data Processing Summary")
+    a, b, c = st.columns(3)
+    a.metric("Raw Records", fmt(len(raw_df)))
+    b.metric("Valid Position Records", fmt(len(valid_df)))
+    c.metric("Removed / Invalid Rows", fmt(len(raw_df) - len(valid_df)))
+    if "season_year" in raw_df:
+        counts = raw_df.groupby("season_year").size().reset_index(name="records")
+        standard_chart(px.bar(counts, x="season_year", y="records", title="Raw Records by Season"))
+    st.subheader("Data Quality Checks")
+    quality = pd.DataFrame({
+        "Check": ["Missing rider name", "Missing event ID", "Missing finishing position",
+                  "Duplicate full rows"],
+        "Count": [
+            int(raw_df["rider_name"].isna().sum()) if "rider_name" in raw_df else 0,
+            int(raw_df["event_id"].isna().sum()) if "event_id" in raw_df else 0,
+            int(raw_df["position"].isna().sum()) if "position" in raw_df else 0,
+            int(raw_df.duplicated().sum())
+        ]
+    })
+    show_table(quality)
+    add_download_csv(quality, "motogp_data_quality_report.csv")
+
+# =========================================================
+# 08 DATA WAREHOUSE
+# =========================================================
+elif page == "08. Data Warehouse":
+    st.header("Apache Hive Data Warehouse")
+    st.caption("Dashboard data is retrieved through the HiveConnector and the motogp_dw database.")
+    warehouse = pd.DataFrame({
+        "Hive View": [
+            "vw_season_performance", "vw_rider_performance",
+            "vw_constructor_performance", "vw_team_performance",
+            "vw_circuit_performance", "vw_session_performance", "motogp_results",
+            "motogp_latest_results", "vw_latest_rider_performance",
+            "vw_latest_team_performance", "vw_latest_constructor_performance",
+            "vw_latest_event_performance", "vw_latest_session_performance"
+        ],
+        "Dashboard DataFrame": [
+            "season_df", "rider_df", "constructor_df", "team_df",
+            "circuit_df", "session_df", "raw_df", "latest_raw_df",
+            "latest_rider_df", "latest_team_df", "latest_constructor_df",
+            "latest_event_df", "latest_session_df"
+        ],
+        "Rows Retrieved": [
+            len(season_df), len(rider_df), len(constructor_df), len(team_df),
+            len(circuit_df), len(session_df), len(raw_df), len(latest_raw_df),
+            len(latest_rider_df), len(latest_team_df), len(latest_constructor_df),
+            len(latest_event_df), len(latest_session_df)
+        ]
+    })
+    st.subheader("Warehouse View Inventory")
+    show_table(warehouse)
+    st.subheader("Raw Results Schema")
+    schema = pd.DataFrame({
+        "Column": raw_df.columns,
+        "Data Type": [str(raw_df[c].dtype) for c in raw_df.columns],
+        "Missing Values": [int(raw_df[c].isna().sum()) for c in raw_df.columns]
+    })
+    show_table(schema)
+    st.subheader("Warehouse Data Preview")
+    show_table(raw_df.head(100))
+    add_download_csv(schema, "motogp_warehouse_schema.csv")
+
+# =========================================================
+# 09 TREND ANALYSIS
+# =========================================================
+elif page == "09. Trend Analysis":
+    st.header("Historical Trend Analysis")
+    if {"season_year", "total_points"}.issubset(season_df.columns):
+        trend = season_df.sort_values("season_year").copy()
+        trend["points_change"] = trend["total_points"].diff()
+        trend["points_change_pct"] = trend["total_points"].pct_change() * 100
+        st.subheader("Championship Points Trend")
+        standard_chart(px.line(trend, x="season_year", y="total_points", markers=True))
+        st.subheader("Area Chart — Season Points")
+        standard_chart(px.area(trend, x="season_year", y="total_points"))
+        st.subheader("Waterfall — Change in Season Points")
+        waterfall = trend.dropna(subset=["points_change"])
+        if not waterfall.empty:
+            measures = ["relative"] * len(waterfall)
+            fig = go.Figure(go.Waterfall(
+                x=waterfall["season_year"].astype(str),
+                y=waterfall["points_change"],
+                measure=measures,
+                text=waterfall["points_change"].round(0),
+                connector={"line": {"color": "gray"}}
+            ))
+            standard_chart(fig)
+        show_table(trend)
+        add_download_csv(trend, "motogp_season_trends.csv")
+    else:
+        st.warning("Season trend fields are unavailable.")
+
+# =========================================================
+# 10 RACE PREDICTION
+# =========================================================
+elif page == "10. Race Prediction":
+    st.header("🏆 MotoGP Top-10 Race Prediction")
+    st.info("The model estimates Top-10 probability using historical rider performance. It does not guarantee a race result.")
+    if model is None:
+        st.error(f"Model file not found: {MODEL_PATH}")
+    else:
+        riders = sorted(valid_df["rider_name"].dropna().unique())
+        constructors = sorted(valid_df["constructor_name"].dropna().unique())
+        teams = sorted(valid_df["team_name"].dropna().unique())
+        circuits = sorted(valid_df["circuit_name"].dropna().unique())
+        x1, x2 = st.columns(2)
+        with x1:
+            rider = st.selectbox("Rider", riders)
+            session_type = st.selectbox("Session Type", ["RAC", "SPR"])
+            prediction_season = st.selectbox("Prediction Season", list(range(2026, 2031)))
+        with x2:
+            constructor = st.selectbox("Constructor", constructors)
+            team = st.selectbox("Team", teams)
+            circuit = st.selectbox("Circuit", circuits)
+        race_date = st.date_input("Expected Race Date", value=pd.Timestamp.today().date())
+        if st.button("Predict Top-10 Outcome", type="primary"):
+            history = valid_df[
+                (valid_df["rider_name"] == rider)
+                & (valid_df["session_type"] == session_type)
+                & (valid_df["session_date"] < pd.Timestamp(race_date))
+            ].sort_values(["session_date", "event_id"]).copy()
+            previous_position_mean = history["position"].mean() if len(history) else 0
+            previous_points_mean = history["points"].mean() if len(history) else 0
+            previous_top10_rate = history["position"].le(10).mean() if len(history) else 0
+            previous_events_count = len(history)
+            input_data = pd.DataFrame([{
+                "previous_position_mean": previous_position_mean,
+                "previous_points_mean": previous_points_mean,
+                "previous_top10_rate": previous_top10_rate,
+                "previous_events_count": previous_events_count,
+                "has_previous_history": int(previous_events_count > 0),
+                "season_year": prediction_season,
+                "session_type": session_type,
+                "rider_name": rider,
+                "constructor_name": constructor,
+                "team_name": team,
+                "circuit_name": circuit
+            }])
+            try:
+                probability = float(model.predict_proba(input_data)[0][1])
+                prediction = int(model.predict(input_data)[0])
+                st.divider()
+                if prediction == 1:
+                    st.success("Prediction: TOP-10")
+                else:
+                    st.warning("Prediction: NOT TOP-10")
+                m1, m2, m3 = st.columns(3)
+                m1.metric("Top-10 Probability", f"{probability * 100:.2f}%")
+                m2.metric("Previous Events", fmt(previous_events_count))
+                m3.metric("Historical Top-10 Rate", f"{previous_top10_rate * 100:.2f}%")
+                gauge = go.Figure(go.Indicator(
+                    mode="gauge+number", value=probability * 100,
+                    title={"text": "Estimated Top-10 Probability"},
+                    gauge={"axis": {"range": [0, 100]},
+                           "steps": [{"range": [0, 50]}, {"range": [50, 100]}]}
+                ))
+                standard_chart(gauge, height=330)
+                st.caption("Probability is a model estimate, not a guarantee or betting advice.")
+            except Exception as error:
+                st.error("Prediction could not be generated. Check that the model input features match the trained model.")
+                st.exception(error)
+
+# =========================================================
+# 11 MACHINE LEARNING
+# =========================================================
+elif page == "11. Machine Learning":
+    st.header("Machine Learning Model Overview")
+    st.markdown("**Target variable:** `top_10` — whether a rider finishes in the Top 10.")
+    st.markdown("**Algorithms used in the project:** Logistic Regression, Decision Tree, Random Forest and XGBoost.")
+    if model is not None:
+        st.success(f"Loaded prediction model: {type(model).__name__}")
+        st.write("Model file:", str(MODEL_PATH))
+        estimator = model
+        if hasattr(model, "named_steps"):
+            estimator = list(model.named_steps.values())[-1]
+        if hasattr(estimator, "feature_importances_"):
+            importances = getattr(estimator, "feature_importances_")
+            names = getattr(estimator, "feature_names_in_", None)
+            if names is not None and len(names) == len(importances):
+                fi = pd.DataFrame({"Feature": names, "Importance": importances})
+            else:
+                fi = pd.DataFrame({"Feature": [f"Feature {i+1}" for i in range(len(importances))],
+                                   "Importance": importances})
+            fi = fi.sort_values("Importance", ascending=False).head(20)
+            st.subheader("Decision Tree Feature Importance")
+            standard_chart(px.bar(fi.sort_values("Importance"), x="Importance", y="Feature",
+                                  orientation="h"))
+            show_table(fi)
+        else:
+            st.info("The loaded estimator does not expose native feature_importances_.")
+    else:
+        st.warning("Model file is not available.")
+    st.subheader("Model Development Workflow")
+    workflow = pd.DataFrame({
+        "CRISP-DM Phase": ["Business Understanding", "Data Understanding",
+                           "Data Preparation", "Modelling", "Evaluation", "Deployment"],
+        "Project Activity": [
+            "Define MotoGP race outcome prediction problem",
+            "Explore MotoGP records from 2020–2026",
+            "Clean data and engineer historical rider features",
+            "Train Logistic Regression, Decision Tree, Random Forest and XGBoost",
+            "Evaluate using Accuracy, Precision, Recall, F1-score and ROC-AUC",
+            "Present analytics and predictions through Streamlit"
+        ]
+    })
+    show_table(workflow)
+
+# =========================================================
+# 12 MODEL EVALUATION
+# =========================================================
+elif page == "12. Model Evaluation":
+    st.header("Machine Learning Model Evaluation")
+    st.info(
+        "This page is prepared for the saved validation/test prediction outputs. "
+        "It does not fabricate confusion-matrix counts or ROC points."
+    )
+    st.subheader("Evaluation Metrics")
+    metrics_path_candidates = [
+        PROJECT_ROOT / "machine_learning" / "model_results" / "model_metrics.csv",
+        PROJECT_ROOT / "machine_learning" / "modeling_results" / "model_metrics.csv",
+        PROJECT_ROOT / "api_data" / "modeling_results" / "model_metrics.csv",
+        PROJECT_ROOT / "machine_learning" / "model_metrics.csv",
+    ]
+    metrics_file = next((p for p in metrics_path_candidates if p.exists()), None)
+    if metrics_file:
+        metrics = pd.read_csv(metrics_file)
+        show_table(metrics)
+        add_download_csv(metrics, "motogp_model_metrics.csv")
+        metric_cols = [c for c in ["accuracy", "precision", "recall", "f1", "roc_auc"] if c in metrics.columns]
+        model_col = next((c for c in ["model", "model_name", "algorithm"] if c in metrics.columns), None)
+        if metric_cols and model_col:
+            long_metrics = metrics.melt(id_vars=model_col, value_vars=metric_cols,
+                                        var_name="Metric", value_name="Score")
+            standard_chart(px.bar(long_metrics, x="Metric", y="Score", color=model_col, barmode="group"))
+    else:
+        st.warning("No model_metrics.csv found in the expected project folders.")
+        st.write("Expected locations:")
+        for p in metrics_path_candidates:
+            st.code(str(p))
+    st.subheader("Confusion Matrix and ROC Curve")
+    prediction_file_candidates = [
+        PROJECT_ROOT / "machine_learning" / "model_results" / "test_predictions.csv",
+        PROJECT_ROOT / "machine_learning" / "modeling_results" / "test_predictions.csv",
+        PROJECT_ROOT / "api_data" / "modeling_results" / "test_predictions.csv",
+        PROJECT_ROOT / "machine_learning" / "test_predictions.csv",
+    ]
+    prediction_file = next((p for p in prediction_file_candidates if p.exists()), None)
+    if prediction_file:
+        pred = pd.read_csv(prediction_file)
+        target_col = next((c for c in ["actual", "y_true", "top_10", "actual_top_10"] if c in pred.columns), None)
+        predicted_col = next((c for c in ["predicted", "y_pred", "prediction", "predicted_top_10"] if c in pred.columns), None)
+        probability_col = next((c for c in ["probability", "probability_top10", "top_10_probability", "y_score"] if c in pred.columns), None)
+        if target_col and predicted_col:
+            from sklearn.metrics import confusion_matrix
+            cm = confusion_matrix(pred[target_col], pred[predicted_col], labels=[0, 1])
+            fig = px.imshow(cm, text_auto=True, x=["Predicted Not Top-10", "Predicted Top-10"],
+                            y=["Actual Not Top-10", "Actual Top-10"],
+                            color_continuous_scale="Blues", title="Confusion Matrix")
+            standard_chart(fig)
+        else:
+            st.warning("Prediction file found, but actual/predicted column names were not recognized.")
+        if target_col and probability_col:
+            from sklearn.metrics import roc_curve, auc
+            fpr, tpr, _ = roc_curve(pred[target_col], pred[probability_col])
+            roc_auc = auc(fpr, tpr)
+            roc_df = pd.DataFrame({"False Positive Rate": fpr, "True Positive Rate": tpr})
+            fig = px.line(roc_df, x="False Positive Rate", y="True Positive Rate",
+                          title=f"ROC Curve (AUC = {roc_auc:.3f})")
+            fig.add_shape(type="line", x0=0, y0=0, x1=1, y1=1,
+                          line=dict(dash="dash", color="gray"))
+            standard_chart(fig)
+        else:
+            st.info("ROC curve requires a probability/score column in the prediction file.")
+    else:
+        st.info("Add the test_predictions.csv file containing actual labels, predicted labels and predicted probabilities to display the confusion matrix and ROC curve.")
+
+# =========================================================
+# 13 LATEST RESULTS (2026)
+# =========================================================
+elif page == "13. Latest Results (2026)":
+    st.header("Latest MotoGP Results — 2026")
+    st.caption(
+        "Completed Sprint and Grand Prix classifications loaded from Hive."
+    )
+    st.info(
+        "This dataset is separate from the historical 2020–2026 table. "
+        "The collected extract contains 855 records from 20 completed events. "
+        "Points are not included in this API extract."
+    )
+
+    if valid_latest_df.empty:
+        st.warning("No completed Sprint or Race records are available in Hive.")
+    else:
+        event_count = valid_latest_df["event_id"].nunique()
+        rider_count = valid_latest_df["rider_name"].nunique()
+        race_count = int((valid_latest_df["session_type"] == "RAC").sum())
+        sprint_count = int((valid_latest_df["session_type"] == "SPR").sum())
+
+        a, b, c, d = st.columns(4)
+        a.metric("Classification Records", fmt(len(valid_latest_df)))
+        b.metric("Events", fmt(event_count))
+        c.metric("Race Entries", fmt(race_count))
+        d.metric("Sprint Entries", fmt(sprint_count))
+
+        f1, f2, f3 = st.columns(3)
+        years = sorted(valid_latest_df["season_year"].dropna().astype(int).unique())
+        with f1:
+            year = st.selectbox("Season", ["All"] + years, key="latest_year")
+        with f2:
+            session_type = st.selectbox(
+                "Session", ["All", "RAC", "SPR"], key="latest_session_type"
+            )
+        with f3:
+            events = sorted(valid_latest_df["event_name"].dropna().unique())
+            event = st.selectbox("Grand Prix", ["All"] + events, key="latest_event")
+
+        latest_filtered = valid_latest_df.copy()
+        if year != "All":
+            latest_filtered = latest_filtered[latest_filtered["season_year"] == year]
+        if session_type != "All":
+            latest_filtered = latest_filtered[
+                latest_filtered["session_type"] == session_type
+            ]
+        if event != "All":
+            latest_filtered = latest_filtered[latest_filtered["event_name"] == event]
+
+        st.subheader("Latest Classification")
+        if "session_date" in latest_filtered.columns:
+            latest_filtered = latest_filtered.sort_values(
+                ["session_date", "session_type", "position"], na_position="last"
+            )
+        columns = [
+            "season_year", "event_name", "country", "circuit_name",
+            "session_type", "rider_name", "rider_number", "team_name",
+            "constructor_name", "position", "total_laps", "gap_to_first", "status"
+        ]
+        show_table(latest_filtered, columns)
+        add_download_csv(
+            latest_filtered, "motogp_latest_results_2026.csv",
+            "Download Latest Results CSV"
+        )
+
+        st.subheader("Rider Performance — Latest Results")
+        if {"rider_name", "wins", "podiums", "top_10_finishes"}.issubset(latest_rider_df.columns):
+            top = latest_rider_df.groupby("rider_name", as_index=False).agg(
+                wins=("wins", "sum"),
+                podiums=("podiums", "sum"),
+                top_10_finishes=("top_10_finishes", "sum")
+            ).sort_values(["wins", "podiums"], ascending=False).head(10)
+            standard_chart(px.bar(
+                top.sort_values(["wins", "podiums"]),
+                x="wins", y="rider_name", orientation="h",
+                color="podiums", hover_data=["top_10_finishes"],
+                title="Top Riders by Wins"
+            ))
+
+        with st.expander("View all Latest Results KPI views"):
+            st.markdown("**Rider KPI**")
+            show_table(latest_rider_df)
+            st.markdown("**Team KPI**")
+            show_table(latest_team_df)
+            st.markdown("**Constructor KPI**")
+            show_table(latest_constructor_df)
+            st.markdown("**Event KPI**")
+            show_table(latest_event_df)
+            st.markdown("**Session KPI**")
+            show_table(latest_session_df)
+
+
+# =========================================================
+# FOOTER
+# =========================================================
+st.divider()
+st.caption(
+    "MotoGP Predictive Analytics | Apache Hive Data Warehouse | "
+    "Python | Streamlit | Plotly | Scikit-learn | CRISP-DM"
+)

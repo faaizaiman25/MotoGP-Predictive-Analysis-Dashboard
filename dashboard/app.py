@@ -1,0 +1,2332 @@
+import streamlit as st
+import pandas as pd
+import numpy as np
+import plotly.express as px
+import plotly.graph_objects as go
+import joblib
+import unicodedata
+import re
+import base64
+import html
+import requests
+from pathlib import Path
+import sys
+from zoneinfo import ZoneInfo
+
+# =========================================================
+# PROJECT CONFIGURATION
+# =========================================================
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
+
+from etl.hive_connector import HiveConnector
+
+st.set_page_config(
+    page_title="MotoGP Predictive Analytics",
+    page_icon="🏁",
+    layout="wide",
+    initial_sidebar_state="expanded"
+)
+
+CSS_PATH = PROJECT_ROOT / "dashboard" / "assets" / "style.css"
+if CSS_PATH.exists():
+    with open(CSS_PATH, "r", encoding="utf-8-sig") as css_file:
+        st.markdown(f"<style>{css_file.read()}</style>", unsafe_allow_html=True)
+
+
+import plotly.io as pio
+import difflib
+
+_tpl = go.layout.Template(pio.templates["plotly_dark"])
+_tpl.layout.colorway = ["#e32645", "#ff9b4a", "#f5f5f7", "#4cc3ff", "#7bd88f", "#b48cff", "#ffd23f", "#9aa0ad"]
+_tpl.layout.paper_bgcolor = "rgba(0,0,0,0)"
+_tpl.layout.plot_bgcolor = "rgba(22,24,32,.55)"
+_tpl.layout.font = dict(family="Barlow, Segoe UI, sans-serif", color="#e9e9ef")
+_tpl.layout.title.font = dict(family="Barlow Condensed, Arial Narrow, sans-serif", size=22, color="#ffffff")
+_tpl.layout.xaxis = dict(gridcolor="rgba(255,255,255,.07)", zerolinecolor="rgba(255,255,255,.12)")
+_tpl.layout.yaxis = dict(gridcolor="rgba(255,255,255,.07)", zerolinecolor="rgba(255,255,255,.12)")
+_tpl.layout.hoverlabel = dict(bgcolor="#1b1d27", bordercolor="#e32645", font=dict(family="Barlow, sans-serif", color="#fff"))
+_tpl.layout.coloraxis = dict(colorscale=[[0, "#2a1822"], [.5, "#e32645"], [1, "#ffd23f"]])
+pio.templates["motogp"] = _tpl
+pio.templates.default = "motogp"
+
+SIDEBAR_CSS = """
+[data-testid="stSidebar"] {
+    background: linear-gradient(180deg, #101116 0%, #171820 55%, #101116 100%);
+    border-right: 1px solid rgba(255,255,255,.08);
+}
+[data-testid="stSidebar"] > div:first-child { padding-top: 1.15rem; }
+[data-testid="stSidebar"] [data-testid="stMarkdownContainer"] p {
+    color: #e9e9ef;
+}
+[data-testid="stSidebar"] .motogp-brand {
+    padding: 16px 14px 18px;
+    margin: 0 0 18px 0;
+    border: 1px solid rgba(255,255,255,.10);
+    border-left: 4px solid #e32645;
+    border-radius: 14px;
+    background: linear-gradient(135deg, rgba(227,38,69,.18), rgba(255,255,255,.035));
+}
+[data-testid="stSidebar"] .motogp-brand-title {
+    font-size: 1.16rem;
+    line-height: 1.25;
+    font-weight: 800;
+    color: #fff;
+    letter-spacing: .2px;
+}
+[data-testid="stSidebar"] .motogp-brand-sub {
+    margin-top: 7px;
+    font-size: .70rem;
+    color: #c0c2cc;
+    letter-spacing: 1.1px;
+    font-weight: 700;
+}
+[data-testid="stSidebar"] .motogp-brand-line {
+    height: 3px;
+    width: 58px;
+    margin-top: 13px;
+    border-radius: 8px;
+    background: linear-gradient(90deg, #e32645, #ff9b4a);
+}
+[data-testid="stSidebar"] .nav-section {
+    margin: 17px 0 7px;
+    padding: 9px 11px;
+    border: 1px solid rgba(255,255,255,.07);
+    border-left: 3px solid #e32645;
+    border-radius: 9px;
+    background: linear-gradient(100deg, rgba(227,38,69,.13), rgba(255,255,255,.025));
+    color: #f4f4f7;
+    font-size: .72rem;
+    font-weight: 850;
+    letter-spacing: .8px;
+    text-transform: uppercase;
+}
+[data-testid="stSidebar"] div.stButton > button {
+    min-height: 40px;
+    margin: 2px 0;
+    padding: 7px 11px;
+    border-radius: 9px;
+    border: 1px solid rgba(255,255,255,.10);
+    background: rgba(255,255,255,.045);
+    color: #e8e8ee;
+    text-align: left;
+    transition: all .18s ease-in-out;
+}
+[data-testid="stSidebar"] div.stButton > button:hover {
+    border-color: rgba(227,38,69,.85);
+    background: rgba(227,38,69,.13);
+    color: #fff;
+    transform: translateX(2px);
+}
+[data-testid="stSidebar"] div.stButton > button[kind="primary"] {
+    background: linear-gradient(100deg, #c91f3c, #ed3655);
+    border: 1px solid #f04b66;
+    color: #fff;
+    box-shadow: 0 5px 16px rgba(227,38,69,.22);
+    font-weight: 700;
+}
+[data-testid="stSidebar"] .sidebar-status {
+    margin-top: 18px;
+    padding: 12px;
+    border-radius: 12px;
+    border: 1px solid rgba(255,255,255,.09);
+    background: rgba(255,255,255,.035);
+    color: #bfc1cb;
+    font-size: .76rem;
+    line-height: 1.65;
+}
+[data-testid="stSidebar"] [data-testid="stSidebarCollapseButton"] {
+    color: #fff;
+}
+@media (max-width: 800px) {
+    [data-testid="stSidebar"] .motogp-brand-title { font-size: 1.02rem; }
+}
+"""
+
+# =========================================================
+# STREAMLIT COMPATIBILITY  (use_container_width is removed in new releases)
+# =========================================================
+_ST_VER = tuple(int(x) for x in re.findall(r"\d+", st.__version__)[:2])
+STRETCH = {"width": "stretch"} if _ST_VER >= (1, 50) else {"use_container_width": True}
+
+# =========================================================
+# DESIGN SYSTEM  (single theme block: fonts, layout, components)
+# =========================================================
+THEME_CSS = """
+@import url('https://fonts.googleapis.com/css2?family=Barlow+Condensed:ital,wght@0,600;0,700;0,800;1,800&family=Barlow:wght@400;500;600;700&display=swap');
+:root{--mg-red:#e32645;--mg-red2:#ff4d6a;--mg-amber:#ff9b4a;--mg-bg:#0b0c11;--mg-card:#151720;
+      --mg-line:rgba(255,255,255,.09);--mg-muted:#9aa1b2;}
+html, body, [class*="css"], .stApp { font-family:'Barlow','Segoe UI',sans-serif; }
+.stApp { background:
+   radial-gradient(1100px 480px at 88% -8%, rgba(227,38,69,.18), transparent 60%),
+   radial-gradient(800px 420px at -6% 0%, rgba(255,155,74,.07), transparent 60%), var(--mg-bg); }
+#MainMenu, footer { visibility:hidden; }
+[data-testid="stHeader"] { background:transparent; }
+.block-container { padding-top:1.4rem; padding-bottom:3rem; max-width:1480px; }
+h1,h2,h3 { font-family:'Barlow Condensed','Arial Narrow',sans-serif !important; font-style:italic;
+           font-weight:800 !important; letter-spacing:.6px; text-transform:uppercase; }
+h2 { border-left:5px solid var(--mg-red); padding-left:12px; font-size:1.75rem !important; }
+h3 { font-size:1.28rem !important; color:#f3f4f8; }
+hr { border-color:var(--mg-line) !important; }
+
+/* hero */
+.mg-hero{position:relative;overflow:hidden;display:flex;align-items:center;gap:22px;padding:26px 30px 30px;
+  margin:0 0 22px;border-radius:20px;border:1px solid rgba(255,255,255,.10);border-left:5px solid var(--mg-red);
+  background:linear-gradient(115deg,#171923 0%,#241821 55%,#14151c 100%);box-shadow:0 18px 40px rgba(0,0,0,.35);}
+.mg-hero:before{content:"";position:absolute;right:-70px;top:-90px;width:320px;height:320px;border-radius:50%;
+  background:radial-gradient(circle,rgba(227,38,69,.32),transparent 70%);pointer-events:none;}
+.mg-hero:after{content:"";position:absolute;left:0;right:0;bottom:0;height:7px;opacity:.85;
+  background:repeating-linear-gradient(90deg,#fff 0 12px,#111 12px 24px);}
+.mg-hero-logo{height:70px;width:auto;position:relative;z-index:1;filter:drop-shadow(0 4px 10px rgba(0,0,0,.5));}
+.mg-hero-body{position:relative;z-index:1;min-width:0;}
+.mg-kicker{font-size:.72rem;letter-spacing:2.4px;font-weight:800;color:#ff6b83;text-transform:uppercase;}
+.mg-title{font-family:'Barlow Condensed','Arial Narrow',sans-serif;font-style:italic;font-weight:800;
+  text-transform:uppercase;font-size:clamp(1.9rem,3.6vw,3rem);line-height:1.04;color:#fff;margin:5px 0 0;letter-spacing:.5px;}
+.mg-sub{color:#b4bac8;font-size:.95rem;margin-top:9px;max-width:820px;line-height:1.5;}
+.mg-chips{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px;}
+.mg-chip{padding:4px 12px;border-radius:99px;font-size:.74rem;font-weight:700;letter-spacing:.5px;
+  background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.12);color:#e6e8ee;}
+.mg-chip.red{background:rgba(227,38,69,.18);border-color:rgba(255,100,125,.5);color:#ffdce2;}
+
+/* tabs */
+[data-baseweb="tab-list"]{gap:4px;border-bottom:1px solid var(--mg-line);}
+button[data-baseweb="tab"]{background:transparent;border-radius:10px 10px 0 0;padding:10px 18px;
+  font-family:'Barlow Condensed',sans-serif;font-weight:700;letter-spacing:.9px;text-transform:uppercase;
+  font-size:1.02rem;color:#aab0bf;transition:all .15s;}
+button[data-baseweb="tab"]:hover{color:#fff;background:rgba(255,255,255,.04);}
+button[data-baseweb="tab"][aria-selected="true"]{color:#fff;background:linear-gradient(180deg,rgba(227,38,69,.20),transparent);}
+[data-baseweb="tab-highlight"]{background:var(--mg-red) !important;height:3px !important;}
+
+/* cards, metrics, charts, tables, inputs */
+[data-testid="stMetric"]{background:linear-gradient(145deg,#1d1f29,#13141b);border:1px solid var(--mg-line);
+  border-top:3px solid var(--mg-red);border-radius:14px;padding:13px 16px;transition:transform .15s,border-color .15s;}
+[data-testid="stMetric"]:hover{transform:translateY(-2px);border-color:rgba(255,100,125,.55);}
+[data-testid="stMetricLabel"] p{color:var(--mg-muted);text-transform:uppercase;letter-spacing:1px;font-size:.72rem;font-weight:700;}
+[data-testid="stMetricValue"]{font-family:'Barlow Condensed',sans-serif;font-weight:800;font-size:2.05rem;}
+[data-testid="stPlotlyChart"]{border:1px solid var(--mg-line);border-radius:16px;padding:8px;
+  background:linear-gradient(145deg,rgba(29,31,40,.55),rgba(17,18,24,.55));}
+[data-testid="stDataFrame"]{border:1px solid var(--mg-line);border-radius:12px;overflow:hidden;}
+[data-testid="stImage"] img{border-radius:12px;}
+div[data-testid="stVerticalBlockBorderWrapper"]{border-radius:16px;}
+[data-testid="stExpander"]{border:1px solid var(--mg-line);border-radius:14px;background:rgba(255,255,255,.02);}
+[data-baseweb="select"] > div, [data-baseweb="input"] > div{background:#141620 !important;
+  border-color:rgba(255,255,255,.12) !important;border-radius:10px !important;}
+[data-baseweb="select"] > div:focus-within, [data-baseweb="input"] > div:focus-within{border-color:var(--mg-red) !important;}
+.stApp label p{color:#c9cdd8;font-weight:600;}
+div.stButton > button[kind="primary"], .stDownloadButton > button{border-radius:10px;font-weight:700;letter-spacing:.4px;}
+.main div.stButton > button[kind="primary"]{background:linear-gradient(100deg,#c91f3c,#ed3655);border:1px solid #f04b66;
+  box-shadow:0 6px 18px rgba(227,38,69,.25);}
+::-webkit-scrollbar{width:9px;height:9px}::-webkit-scrollbar-thumb{background:#2c2f3b;border-radius:9px}
+
+/* prediction result + step cards */
+.mg-result{padding:22px 26px;border-radius:18px;border:1px solid var(--mg-line);margin:6px 0 16px;
+  background:linear-gradient(120deg,#1a1c26,#13141b);}
+.mg-result.yes{border-left:6px solid #2ecc8f;background:linear-gradient(120deg,rgba(46,204,143,.14),#13141b 60%);}
+.mg-result.no{border-left:6px solid var(--mg-red);background:linear-gradient(120deg,rgba(227,38,69,.16),#13141b 60%);}
+.mg-result-main{font-family:'Barlow Condensed',sans-serif;font-style:italic;font-weight:800;font-size:2.4rem;
+  text-transform:uppercase;color:#fff;line-height:1.1;margin-top:4px;}
+.mg-steps{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin:8px 0 18px;}
+.mg-step{padding:15px 17px;border-radius:14px;border:1px solid var(--mg-line);border-top:3px solid var(--mg-red);
+  background:linear-gradient(145deg,#1d1f29,#13141b);}
+.mg-step b{display:block;color:#fff;font-family:'Barlow Condensed',sans-serif;font-size:1.1rem;letter-spacing:.6px;
+  text-transform:uppercase;margin-bottom:5px;}
+.mg-step span{color:#aeb4c2;font-size:.86rem;line-height:1.45;}
+@media(max-width:800px){.mg-steps{grid-template-columns:1fr}.mg-hero{padding:20px 18px 24px}.mg-hero-logo{height:48px}}
+"""
+st.markdown(f"<style>{THEME_CSS}\n{SIDEBAR_CSS}</style>", unsafe_allow_html=True)
+
+
+def page_header(title, subtitle="", kicker="MotoGP Analytics Hub", chips=None, logo=None):
+    """Consistent hero banner used at the top of every page."""
+    chip_html = "".join(
+        f'<span class="mg-chip{" red" if i == 0 else ""}">{html.escape(str(c))}</span>'
+        for i, c in enumerate(chips or []))
+    logo_html = ""
+    if logo and Path(logo).exists():
+        mime = "image/png" if Path(logo).suffix.lower() == ".png" else "image/jpeg"
+        logo_html = (f'<img class="mg-hero-logo" alt="logo" '
+                     f'src="data:{mime};base64,{base64.b64encode(Path(logo).read_bytes()).decode("ascii")}">')
+    st.markdown(
+        f'<div class="mg-hero">{logo_html}<div class="mg-hero-body">'
+        f'<div class="mg-kicker">{html.escape(kicker)}</div>'
+        f'<div class="mg-title">{html.escape(title)}</div>'
+        + (f'<div class="mg-sub">{html.escape(subtitle)}</div>' if subtitle else "")
+        + (f'<div class="mg-chips">{chip_html}</div>' if chip_html else "")
+        + '</div></div>', unsafe_allow_html=True)
+
+MODEL_PATH = PROJECT_ROOT / "machine_learning" / "models" / "best_model.joblib"
+EXCLUDED_SESSION_IDS = [
+    "ee5f8b4a-0910-469d-98f0-19b3769cd6d2",
+    "c95eb694-faee-43ce-a5f0-7142acf8685e",
+    "58452c1f-d739-49be-a3aa-046010b64ff1",
+]
+
+PAGES = {
+    "A. Race & Performance": [
+        "01. Home Dashboard",
+        "02. Individual Rider Analysis",
+        "03. Team Analysis",
+        "04. Constructor Analysis",
+        "05. Race Results",
+        "06. Circuit Analysis",
+    ],
+    "B. Insights & Prediction": [
+        "07. Trend Analysis",
+        "08. Race Prediction",
+        "09. Machine Learning",
+        "10. Model Evaluation",
+        "11. Latest Results (2026)",
+    ],
+}
+
+# =========================================================
+# DATA ACCESS
+# =========================================================
+@st.cache_data(ttl=300, show_spinner=False)
+def load_hive_view(view_name):
+    connector = HiveConnector()
+    df = connector.read_sql(f"SELECT * FROM motogp_dw.{view_name}")
+    df.columns = [str(c).split(".")[-1] for c in df.columns]
+    return df
+
+@st.cache_data(ttl=300, show_spinner=False)
+def load_hive_results():
+    connector = HiveConnector()
+    df = connector.get_results()
+    df.columns = [str(c).split(".")[-1] for c in df.columns]
+    return df
+
+@st.cache_data(ttl=300, show_spinner=False)
+def load_latest_results():
+    connector = HiveConnector()
+    df = connector.get_latest_results()
+    df.columns = [str(c).split(".")[-1] for c in df.columns]
+    return df
+
+@st.cache_data(ttl=300, show_spinner=False)
+def load_latest_view(view_name):
+    allowed_views = {
+        "vw_latest_rider_performance",
+        "vw_latest_team_performance",
+        "vw_latest_constructor_performance",
+        "vw_latest_event_performance",
+        "vw_latest_session_performance",
+    }
+    if view_name not in allowed_views:
+        raise ValueError(f"Unsupported Latest Results view: {view_name}")
+    connector = HiveConnector()
+    df = connector.read_sql(f"SELECT * FROM motogp_dw.{view_name}")
+    df.columns = [str(c).split(".")[-1] for c in df.columns]
+    return df
+
+@st.cache_data(ttl=30, show_spinner=False)
+def load_live_timing():
+    """Load the latest MotoGP Live Timing snapshot from Hive."""
+    connector = HiveConnector()
+    df = connector.get_live_timing()
+
+    if df is None:
+        return pd.DataFrame()
+
+    return df
+
+@st.cache_resource
+def load_model():
+    return joblib.load(MODEL_PATH)
+
+def normalize_rider_name(name):
+    name = unicodedata.normalize("NFKD", str(name))
+    name = "".join(c for c in name if not unicodedata.combining(c))
+    return re.sub(r"[^a-z0-9]", "", name.lower())
+
+RIDER_IMAGE_DIR = PROJECT_ROOT / "dashboard" / "assets" / "riders"
+
+def _name_key(name):
+    """Order-independent key: 'MARQUEZ Marc' == 'Marc Marquez' == 'marc_marquez'."""
+    text = unicodedata.normalize("NFKD", str(name))
+    text = "".join(c for c in text if not unicodedata.combining(c)).lower()
+    tokens = sorted(t for t in re.split(r"[^a-z0-9]+", text) if t)
+    return "".join(tokens)
+
+RIDER_IMAGE_MAP = {}
+if RIDER_IMAGE_DIR.exists():
+    for _p in sorted(RIDER_IMAGE_DIR.iterdir()):
+        if _p.suffix.lower() in [".png", ".jpg", ".jpeg", ".webp"]:
+            RIDER_IMAGE_MAP[normalize_rider_name(_p.stem)] = _p
+            RIDER_IMAGE_MAP.setdefault(_name_key(_p.stem), _p)
+_RIDER_KEY_LIST = list(RIDER_IMAGE_MAP.keys())
+
+def get_rider_image(name):
+    """Exact match -> order-independent match -> fuzzy match -> None."""
+    if not name:
+        return None
+    for key in (normalize_rider_name(name), _name_key(name)):
+        if key in RIDER_IMAGE_MAP:
+            return RIDER_IMAGE_MAP[key]
+    close = difflib.get_close_matches(_name_key(name), _RIDER_KEY_LIST, n=1, cutoff=0.82)
+    return RIDER_IMAGE_MAP[close[0]] if close else None
+
+def rider_placeholder(name, height=240):
+    initials = "".join(w[0] for w in str(name).split()[:2]).upper() or "MG"
+    st.markdown(
+        f"<div style='height:{height}px;display:flex;flex-direction:column;align-items:center;justify-content:center;"
+        f"border-radius:14px;border:1px solid rgba(255,255,255,.12);"
+        f"background:linear-gradient(135deg,#2a1822,#12131a);'>"
+        f"<div style='font:800 3.2rem Barlow Condensed,sans-serif;color:#e32645;font-style:italic'>{initials}</div>"
+        f"<div style='font-size:.8rem;color:#aeb4c2;margin-top:4px'>Rider photo not available</div></div>",
+        unsafe_allow_html=True)
+
+
+@st.cache_data(ttl=86400, show_spinner=False)
+def get_commons_logo(search_term):
+    """Retrieve a likely team/MotoGP logo from Wikimedia Commons."""
+    try:
+        params = {
+            "action": "query", "format": "json", "generator": "search",
+            "gsrsearch": f'"{search_term}" logo', "gsrnamespace": 6,
+            "gsrlimit": 8, "prop": "imageinfo", "iiprop": "url", "iiurlwidth": 500
+        }
+        response = requests.get(
+            "https://commons.wikimedia.org/w/api.php", params=params,
+            headers={"User-Agent": "MotoGP-FYP-Dashboard/1.0 (educational project)"},
+            timeout=5
+        )
+        response.raise_for_status()
+        pages = (response.json().get("query") or {}).get("pages") or {}
+        items = []
+        for item in pages.values():
+            title = str(item.get("title", "")).lower()
+            info = (item.get("imageinfo") or [{}])[0]
+            url = info.get("thumburl") or info.get("url")
+            if url and "logo" in title and not any(x in title for x in ["flag", "map"]):
+                items.append((title, url))
+        exact = [x for x in items if any(w in x[0] for w in search_term.lower().split() if len(w) > 3)]
+        return (exact or items)[0][1] if (exact or items) else None
+    except Exception:
+        return None
+
+
+def team_logo_search_name(team_name):
+    value = str(team_name).lower()
+    mapping = [
+        (("ducati",), "Ducati Corse"), (("aprilia",), "Aprilia Racing"),
+        (("ktm", "tech3"), "KTM Racing"), (("yamaha",), "Yamaha Motor Racing"),
+        (("honda", "lcr"), "Honda Racing"), (("suzuki",), "Suzuki Ecstar"),
+        (("gresini",), "Gresini Racing"), (("vr46", "mooney"), "VR46 Racing Team"),
+        (("pramac",), "Prima Pramac Racing"), (("trackhouse",), "Trackhouse Racing")
+    ]
+    for tokens, query in mapping:
+        if any(token in value for token in tokens):
+            return query
+    return str(team_name)
+
+def fmt(value):
+    try:
+        return f"{float(value):,.0f}"
+    except (TypeError, ValueError):
+        return "0"
+
+def metric_or_zero(df, column, operation="sum"):
+    if column not in df.columns or df.empty:
+        return 0
+    values = pd.to_numeric(df[column], errors="coerce")
+    if operation == "mean":
+        return values.mean()
+    if operation == "nunique":
+        return df[column].nunique()
+    return values.sum()
+
+def show_table(df, columns=None):
+    if df is None or df.empty:
+        st.info("No records are available for this selection.")
+    else:
+        if columns:
+            columns = [c for c in columns if c in df.columns]
+            df = df[columns]
+        st.dataframe(df, **STRETCH, hide_index=True)
+
+def add_download_csv(df, filename, label="Download CSV"):
+    if df is not None and not df.empty:
+        st.download_button(
+            label,
+            data=df.to_csv(index=False).encode("utf-8-sig"),
+            file_name=filename,
+            mime="text/csv"
+        )
+
+def standard_chart(fig, height=430):
+    fig.update_layout(
+        height=height,
+        margin=dict(l=20, r=20, t=65, b=20),
+        legend_title_text=""
+    )
+    st.plotly_chart(fig, **STRETCH, theme=None)
+
+
+@st.cache_data(ttl=86400, show_spinner=False)
+def get_circuit_images(circuit_name):
+    """Resolve a real circuit photograph and track-layout image.
+
+    Uses local assets first, then Wikipedia article thumbnails, then Wikimedia
+    Commons search. Images are never fabricated. A missing image is reported
+    clearly in the Circuit Gallery UI.
+    """
+    import re
+    from urllib.parse import quote
+
+    name = re.sub(r"\s+", " ", str(circuit_name)).strip()
+    if not name:
+        return None, None
+
+    # Local images make the gallery faster and allow offline display once cached.
+    slug = re.sub(r"[^a-z0-9]+", "_", name.lower()).strip("_")
+    local_dir = PROJECT_ROOT / "dashboard" / "assets" / "circuits"
+    photo_local = next((local_dir / f"{slug}{ext}" for ext in (".jpg", ".jpeg", ".png", ".webp")
+                        if (local_dir / f"{slug}{ext}").exists()), None)
+    layout_local = next((local_dir / f"{slug}_layout{ext}" for ext in (".jpg", ".jpeg", ".png", ".webp")
+                         if (local_dir / f"{slug}_layout{ext}").exists()), None)
+    photo_url = str(photo_local) if photo_local else None
+    layout_url = str(layout_local) if layout_local else None
+    if photo_url and layout_url:
+        return photo_url, layout_url
+
+    headers = {
+        "User-Agent": "MotoGP-FYP-Dashboard/1.2 (educational university project; image attribution shown)"
+    }
+    aliases = {
+        "circuito de jerez": ["Circuito de Jerez Angel Nieto", "Jerez circuit"],
+        "jerez": ["Circuito de Jerez Angel Nieto", "Jerez circuit"],
+        "mandalika": ["Mandalika International Street Circuit"],
+        "buriram": ["Chang International Circuit Buriram"],
+        "chang international circuit": ["Chang International Circuit Buriram"],
+        "cota": ["Circuit of the Americas Austin"],
+        "circuit of the americas": ["Circuit of the Americas Austin"],
+        "silverstone": ["Silverstone Circuit"],
+        "sachsenring": ["Sachsenring"],
+        "assen": ["TT Circuit Assen"],
+        "motegi": ["Mobility Resort Motegi", "Twin Ring Motegi"],
+        "phillip island": ["Phillip Island Grand Prix Circuit"],
+        "sepang": ["Sepang International Circuit"],
+        "mugello": ["Mugello Circuit"],
+        "misano": ["Misano World Circuit Marco Simoncelli"],
+        "valencia": ["Circuit Ricardo Tormo Valencia"],
+        "aragon": ["MotorLand Aragon"],
+        "le mans": ["Bugatti Circuit Le Mans"],
+        "red bull ring": ["Red Bull Ring Spielberg"],
+        "losail": ["Lusail International Circuit"],
+        "qatar": ["Lusail International Circuit"],
+        "portimao": ["Algarve International Circuit Portimao"],
+        "barcelona": ["Circuit de Barcelona-Catalunya"],
+        "catalunya": ["Circuit de Barcelona-Catalunya"],
+        "kymiring": ["KymiRing"],
+        "termas": ["Termas de Rio Hondo circuit"],
+        "rio hondo": ["Termas de Rio Hondo circuit"],
+        "istanbul": ["Istanbul Park"],
+        "brno": ["Automotodrom Brno"],
+    }
+    lowered = name.lower()
+    search_names = list(aliases.get(lowered, []))
+    if not search_names:  # dataset names vary ("Autodromo del Mugello") -> substring match
+        for key, values in aliases.items():
+            if key in lowered or lowered in key:
+                search_names = list(values)
+                break
+    if name not in search_names:
+        search_names.append(name)
+
+    def wikipedia_photo(title):
+        # Try multiple article-title candidates because dataset names vary.
+        for candidate in search_names:
+            try:
+                url = "https://en.wikipedia.org/api/rest_v1/page/summary/" + quote(candidate.replace(" ", "_"))
+                response = requests.get(url, headers=headers, timeout=5)
+                if response.ok:
+                    data = response.json()
+                    image = (data.get("originalimage") or data.get("thumbnail") or {}).get("source")
+                    if image:
+                        return image
+            except Exception:
+                continue
+        return None
+
+    def commons_search(query, limit=20):
+        params = {
+            "action": "query", "format": "json", "generator": "search",
+            "gsrsearch": query, "gsrnamespace": 6, "gsrlimit": limit,
+            "prop": "imageinfo", "iiprop": "url", "iiurlwidth": 1400,
+        }
+        try:
+            response = requests.get("https://commons.wikimedia.org/w/api.php", params=params,
+                                    headers=headers, timeout=5)
+            response.raise_for_status()
+            pages = (response.json().get("query") or {}).get("pages") or {}
+            found = []
+            for item in pages.values():
+                info = (item.get("imageinfo") or [{}])[0]
+                url = info.get("thumburl") or info.get("url")
+                title = item.get("title", "")
+                if url and title:
+                    found.append((title, url))
+            return found
+        except Exception:
+            return []
+
+    def best_match(items, kind):
+        def score(item):
+            title = item[0].lower()
+            score_value = sum(word in title for word in ("circuit", "track", "race", "motogp", "grand prix"))
+            if kind == "photo":
+                score_value -= 8 * any(word in title for word in ("map", "layout", "diagram", "logo", "flag"))
+                score_value += 2 * any(word in title for word in ("aerial", "race", "grand prix"))
+            else:
+                score_value += 8 * any(word in title for word in ("map", "layout", "diagram"))
+                score_value -= 6 * any(word in title for word in ("logo", "flag", "grandstand"))
+            return score_value
+        return sorted(items, key=score, reverse=True)[0][1] if items else None
+
+    def wikipedia_layout():
+        """Pick the layout/map file embedded in the circuit's Wikipedia article."""
+        bad = ("logo", "flag", "icon", "symbol", "commons-logo", "wikidata", "ambox", "question")
+        for candidate in search_names:
+            try:
+                r = requests.get("https://en.wikipedia.org/w/api.php", params={
+                    "action": "query", "format": "json", "titles": candidate,
+                    "prop": "images", "imlimit": 60, "redirects": 1}, headers=headers, timeout=5)
+                pages = (r.json().get("query") or {}).get("pages") or {}
+                files = [i["title"] for p in pages.values() for i in p.get("images", [])]
+                files = [f for f in files if f.lower().endswith((".svg", ".png", ".jpg", ".jpeg"))
+                         and not any(b in f.lower() for b in bad)]
+                ranked = sorted(files, key=lambda f: -sum(w in f.lower() for w in
+                                ("layout", "map", "circuit", "track", "motogp", "gp")))
+                ranked = [f for f in ranked if any(w in f.lower() for w in ("layout", "map", "circuit", "track"))]
+                if not ranked:
+                    continue
+                r2 = requests.get("https://en.wikipedia.org/w/api.php", params={
+                    "action": "query", "format": "json", "titles": ranked[0],
+                    "prop": "imageinfo", "iiprop": "url", "iiurlwidth": 1000}, headers=headers, timeout=5)
+                for p in ((r2.json().get("query") or {}).get("pages") or {}).values():
+                    info = (p.get("imageinfo") or [{}])[0]
+                    if info.get("thumburl") or info.get("url"):
+                        return info.get("thumburl") or info.get("url")
+            except Exception:
+                continue
+        return None
+
+    if not layout_url:
+        layout_url = wikipedia_layout()
+
+    if not photo_url:
+        photo_url = wikipedia_photo(name)
+    if not photo_url:
+        photo_candidates = []
+        for candidate in search_names:
+            for suffix in ("MotoGP race circuit", "race track aerial", "circuit motorcycle racing"):
+                photo_candidates.extend(commons_search(f'"{candidate}" {suffix}'))
+            if photo_candidates:
+                break
+        photo_url = best_match(photo_candidates, "photo")
+
+    if not layout_url:
+        layout_candidates = []
+        for candidate in search_names:
+            for suffix in ("circuit map layout", "race track layout map", "circuit track map"):
+                layout_candidates.extend(commons_search(f'"{candidate}" {suffix}'))
+            if layout_candidates:
+                break
+        layout_url = best_match(layout_candidates, "layout")
+
+    return photo_url, layout_url
+
+# =========================================================
+# LOAD HIVE AND MODEL
+# =========================================================
+
+try:
+    with st.spinner("Loading MotoGP race analytics..."):
+        season_df = load_hive_view("vw_season_performance")
+        rider_df = load_hive_view("vw_rider_performance")
+        constructor_df = load_hive_view("vw_constructor_performance")
+        team_df = load_hive_view("vw_team_performance")
+        circuit_df = load_hive_view("vw_circuit_performance")
+        session_df = load_hive_view("vw_session_performance")
+        raw_df = load_hive_results()
+    model = load_model() if MODEL_PATH.exists() else None
+except Exception as error:
+    st.error("Unable to load Hive data or the Machine Learning model.")
+    st.exception(error)
+    st.stop()
+
+# =========================================================
+# DATA PREPARATION
+# =========================================================
+for col in ["position", "points", "season_year", "average_speed_kmh", "total_laps"]:
+    if col in raw_df.columns:
+        raw_df[col] = pd.to_numeric(raw_df[col], errors="coerce")
+
+if "session_date" in raw_df.columns:
+    raw_df["session_date"] = pd.to_datetime(raw_df["session_date"], errors="coerce")
+
+valid_df = raw_df.copy()
+if "session_id" in valid_df.columns:
+    valid_df = valid_df[~valid_df["session_id"].isin(EXCLUDED_SESSION_IDS)]
+if "position" in valid_df.columns:
+    valid_df = valid_df[valid_df["position"].notna()]
+if "season_year" in valid_df.columns:
+    valid_df = valid_df[valid_df["season_year"].notna()]
+
+# Normalize numeric fields in Hive aggregate views where available.
+for frame in [season_df, rider_df, constructor_df, team_df, circuit_df, session_df]:
+    for col in frame.columns:
+        if col in ["season_year", "total_points", "total_entries", "total_riders",
+                   "podium_finishes", "average_position"]:
+            frame[col] = pd.to_numeric(frame[col], errors="coerce")
+
+# =========================================================
+# GLOBAL FILTERS / SIDEBAR
+# =========================================================
+st.sidebar.markdown(
+    """
+    <div class="motogp-brand">
+        <div class="motogp-brand-title">🏁 MotoGP<br>Analytics Hub</div>
+        <div class="motogp-brand-sub">RACE INSIGHTS  •  2020–2026</div>
+        <div class="motogp-brand-line"></div>
+    </div>
+    """,
+    unsafe_allow_html=True
+)
+
+st.sidebar.caption("EXPLORE THE DASHBOARD")
+all_pages = [item for group_pages in PAGES.values() for item in group_pages]
+if "current_dashboard_page" not in st.session_state:
+    st.session_state["current_dashboard_page"] = "01. Home Dashboard"
+
+for section, section_pages in PAGES.items():
+    st.sidebar.markdown(
+        f'<div class="nav-section">{section}</div>',
+        unsafe_allow_html=True
+    )
+    for page_name in section_pages:
+        page_number = page_name[:2].replace(".", "")
+        if st.sidebar.button(
+            page_name,
+            key=f"nav_page_{page_number}",
+            type="primary" if st.session_state["current_dashboard_page"] == page_name else "secondary",
+            **STRETCH
+        ):
+            st.session_state["current_dashboard_page"] = page_name
+            st.rerun()
+
+page = st.session_state["current_dashboard_page"]
+
+st.sidebar.markdown(
+    f"""
+    <div class="sidebar-status">
+        <b>PROJECT STATUS</b><br>
+        🟢 Historical data connected<br>
+        🧠 Prediction model: {"Ready" if model is not None else "Not loaded"}<br>
+        🏁 {len(raw_df):,} historical race records
+    </div>
+    """,
+    unsafe_allow_html=True
+)
+if st.sidebar.button("↻ Refresh Hive Data", key="refresh_hive_data", **STRETCH):
+    st.cache_data.clear()
+    st.rerun()
+
+
+# Latest Results are loaded on demand, not during every dashboard startup.
+# This prevents six additional Hive queries from delaying the 12 historical pages.
+latest_pages = ["11. Latest Results (2026)"]
+if page in latest_pages:
+    try:
+        with st.spinner("Loading Latest Results from Hive..."):
+            latest_raw_df = load_latest_results()
+            latest_rider_df = load_latest_view("vw_latest_rider_performance")
+            latest_team_df = load_latest_view("vw_latest_team_performance")
+            latest_constructor_df = load_latest_view("vw_latest_constructor_performance")
+            latest_event_df = load_latest_view("vw_latest_event_performance")
+            latest_session_df = load_latest_view("vw_latest_session_performance")
+
+        for col in ["season_year", "position", "rider_number", "total_laps", "top_speed"]:
+            if col in latest_raw_df.columns:
+                latest_raw_df[col] = pd.to_numeric(latest_raw_df[col], errors="coerce")
+
+        if "session_date" in latest_raw_df.columns:
+            latest_raw_df["session_date"] = pd.to_datetime(
+                latest_raw_df["session_date"], errors="coerce"
+            )
+
+        valid_latest_df = latest_raw_df[
+            latest_raw_df["session_type"].isin(["RAC", "SPR"])
+        ].copy() if "session_type" in latest_raw_df.columns else latest_raw_df.copy()
+
+    except Exception as error:
+        st.error("Unable to load Latest Results from Hive.")
+        st.exception(error)
+        st.stop()
+
+# =========================================================
+# 01 HOME DASHBOARD
+# =========================================================
+if page == "01. Home Dashboard":
+    motogp_logo = PROJECT_ROOT / "dashboard" / "assets" / "motogp_logo.png"
+    page_header("Championship Overview",
+                "Seven seasons of MotoGP results in one place — standings, rising riders, constructor strength and the latest timing snapshot.",
+                "Race & Performance", ["2020–2026", f"{len(raw_df):,} race records"], logo=motogp_logo)
+    total_riders = raw_df["rider_name"].nunique() if "rider_name" in raw_df else 0
+    total_events = raw_df["event_id"].nunique() if "event_id" in raw_df else 0
+    total_points = metric_or_zero(valid_df, "points")
+    total_podiums = int((valid_df["position"] <= 3).sum()) if "position" in valid_df else 0
+    total_seasons = int(valid_df["season_year"].nunique()) if "season_year" in valid_df else 0
+
+    k1, k2, k3, k4, k5, k6 = st.columns(6)
+    k1.metric("Records", fmt(len(raw_df)))
+    k2.metric("Riders", fmt(total_riders))
+    k3.metric("Events", fmt(total_events))
+    k4.metric("Seasons", fmt(total_seasons))
+    k5.metric("Championship Points", fmt(total_points))
+    k6.metric("Podium Finishes", fmt(total_podiums))
+
+    tab_overview, tab_live = st.tabs(["📊  Season Overview", "📡  Race Control · Live Timing"])
+    with tab_overview:
+        if "season_year" in season_df and "total_points" in season_df:
+            left, right = st.columns(2)
+            with left:
+                st.subheader("Championship Points by Season")
+                d = season_df.sort_values("season_year")
+                standard_chart(px.bar(d, x="season_year", y="total_points", text="total_points",
+                                      labels={"season_year": "Season", "total_points": "Points"}))
+            with right:
+                st.subheader("Race vs Sprint Distribution")
+                if {"session_type", "total_entries"}.issubset(session_df.columns):
+                    standard_chart(px.pie(session_df, names="session_type", values="total_entries", hole=.55))
+        st.subheader("Rider Performance — Bubble Chart")
+        if {"rider_name", "total_points", "total_entries", "podium_finishes"}.issubset(rider_df.columns):
+            bubbles = rider_df.groupby("rider_name", as_index=False).agg(
+                total_points=("total_points", "sum"),
+                total_entries=("total_entries", "sum"),
+                podium_finishes=("podium_finishes", "sum")
+            )
+            standard_chart(px.scatter(
+                bubbles, x="total_entries", y="total_points", size="podium_finishes",
+                color="podium_finishes", hover_name="rider_name", size_max=42,
+                labels={"total_entries": "Entries", "total_points": "Points",
+                        "podium_finishes": "Podiums"}
+            ))
+        # Featured rider cards with local rider portraits (when available)
+        st.divider()
+        st.subheader("🏍️ Featured Riders — Championship Leaders")
+        if {"rider_name", "total_points"}.issubset(rider_df.columns):
+            home_top = rider_df.groupby("rider_name", as_index=False).agg(
+                total_points=("total_points", "sum"),
+                total_entries=("total_entries", "sum") if "total_entries" in rider_df.columns else ("total_points", "count"),
+                podium_finishes=("podium_finishes", "sum") if "podium_finishes" in rider_df.columns else ("total_points", "count")
+            ).sort_values("total_points", ascending=False).head(10)
+            card_cols = st.columns(3)
+            for idx, (_, rider_row) in enumerate(home_top.head(6).iterrows()):
+                with card_cols[idx % 3]:
+                    with st.container(border=True):
+                        rider_img = get_rider_image(rider_row["rider_name"])
+                        if rider_img:
+                            st.image(str(rider_img), **STRETCH)
+                        else:
+                            st.markdown("<div style='height:150px;display:flex;align-items:center;justify-content:center;background:linear-gradient(135deg,#20232d,#11131a);border-radius:10px;font-size:3rem'>🏁</div>", unsafe_allow_html=True)
+                        st.markdown(f"**{idx + 1}. {rider_row['rider_name']}**")
+                        m1, m2 = st.columns(2)
+                        m1.metric("Points", fmt(rider_row["total_points"]))
+                        m2.metric("Podiums", fmt(rider_row["podium_finishes"]))
+
+            st.subheader("Top 10 Riders — Championship Points")
+            standard_chart(px.bar(
+                home_top.sort_values("total_points"), x="total_points", y="rider_name",
+                orientation="h", text="total_points", color="podium_finishes",
+                hover_data=["total_entries"], labels={"total_points": "Championship Points", "rider_name": "Rider", "podium_finishes": "Podiums"}
+            ))
+
+        # Additional dashboard visualisations
+        chart_left, chart_right = st.columns(2)
+        with chart_left:
+            st.subheader("🏆 Constructor Championship")
+            if {"constructor_name", "total_points"}.issubset(constructor_df.columns):
+                constructor_chart = constructor_df.groupby("constructor_name", as_index=False)["total_points"].sum().sort_values("total_points", ascending=False)
+                standard_chart(px.bar(constructor_chart, x="constructor_name", y="total_points", color="total_points", text="total_points"))
+            else:
+                st.info("Constructor KPI data is unavailable.")
+        with chart_right:
+            st.subheader("🏁 Circuit Entries")
+            if {"circuit_name", "total_entries"}.issubset(circuit_df.columns):
+                circuit_chart = circuit_df.groupby("circuit_name", as_index=False)["total_entries"].sum().nlargest(10, "total_entries").sort_values("total_entries")
+                standard_chart(px.bar(circuit_chart, x="total_entries", y="circuit_name", orientation="h", color="total_entries"))
+            else:
+                st.info("Circuit KPI data is unavailable.")
+
+    with tab_live:
+        # =========================================================
+        # LIVE TIMING — HOME DASHBOARD SECTION
+        # =========================================================
+
+        st.header("🏁 MotoGP Live Timing — Race Control Centre")
+        st.caption("Latest timing snapshot stored in Apache Hive • Rider leaderboard • Session intelligence")
+
+        # Live wall clock: Malaysia Time (UTC+8). This clock is independent of
+        # the stored race snapshot and does not imply that timing data is streaming.
+        st.components.v1.html(
+            """
+            <div style="font-family:Arial,sans-serif;background:linear-gradient(110deg,#191b25,#251820);
+                        border:1px solid rgba(227,38,69,.45);border-radius:14px;padding:13px 18px;color:#fff;">
+              <div style="font-size:11px;letter-spacing:1.5px;color:#ff8798;font-weight:800;">
+                CURRENT LOCAL TIME · MALAYSIA (MYT / UTC+8)
+              </div>
+              <div id="motogp-myt-clock" style="font-size:30px;font-weight:900;letter-spacing:1px;
+                        font-variant-numeric:tabular-nums;margin-top:3px;">--:--:--</div>
+              <div id="motogp-myt-date" style="font-size:13px;color:#c7c9d3;margin-top:2px;">Loading date…</div>
+            </div>
+            <script>
+              const timeNode = document.getElementById("motogp-myt-clock");
+              const dateNode = document.getElementById("motogp-myt-date");
+              function updateMalaysiaClock() {
+                const now = new Date();
+                const options = { timeZone: "Asia/Kuala_Lumpur", hour: "2-digit",
+                  minute: "2-digit", second: "2-digit", hour12: false };
+                timeNode.textContent = new Intl.DateTimeFormat("en-GB", options).format(now);
+                dateNode.textContent = new Intl.DateTimeFormat("en-GB", {
+                  timeZone: "Asia/Kuala_Lumpur", weekday: "long", day: "2-digit",
+                  month: "long", year: "numeric"
+                }).format(now);
+              }
+              updateMalaysiaClock();
+              setInterval(updateMalaysiaClock, 1000);
+            </script>
+            """,
+            height=105,
+            scrolling=False
+        )
+
+        def _render_live_board():
+            try:
+                top_left, top_right = st.columns([4, 1])
+                with top_right:
+                    if st.button("↻ Reload Hive Snapshot", type="primary", **STRETCH):
+                        load_live_timing.clear()
+                        st.rerun()
+
+                try:
+                    with st.spinner("Retrieving latest timing snapshot from Hive..."):
+                        live_df = load_live_timing()
+                except Exception as error:
+                    st.error("Unable to retrieve Live Timing from Hive.")
+                    st.exception(error)
+                    live_df = pd.DataFrame()
+
+                if live_df is None or live_df.empty:
+                    st.warning("No Live Timing snapshot is currently available in Hive.")
+                    st.info("Run scripts/collect_live_timing.py, transform the snapshot, and load it into motogp_dw.motogp_live_timing_typed.")
+                else:
+                    live_df = live_df.copy()
+                    for col in ["position", "timing_order", "rider_number", "number_of_laps", "last_lap", "status_id"]:
+                        if col in live_df.columns:
+                            live_df[col] = pd.to_numeric(live_df[col], errors="coerce")
+                    if "gap_first" in live_df.columns:
+                        live_df["gap_first"] = pd.to_numeric(live_df["gap_first"], errors="coerce")
+                    if "on_pit" in live_df.columns:
+                        live_df["on_pit"] = live_df["on_pit"].astype(str).str.lower().isin(["true", "1", "yes"])
+
+                    sort_cols = [c for c in ["position", "timing_order"] if c in live_df.columns]
+                    if sort_cols:
+                        live_df = live_df.sort_values(sort_cols, na_position="last").reset_index(drop=True)
+
+                    first = live_df.iloc[0]
+                    event_name = str(first.get("event_name", "MotoGP Event"))
+                    session_name = str(first.get("session_name", "Unknown Session"))
+                    session_status = str(first.get("session_status", "Unknown"))
+                    fetched_value = str(first.get("fetched_at_utc", "Not recorded"))
+                    try:
+                        fetched_dt = pd.to_datetime(fetched_value, utc=True, errors="coerce")
+                        if pd.notna(fetched_dt):
+                            fetched_myt = fetched_dt.tz_convert(ZoneInfo("Asia/Kuala_Lumpur"))
+                            fetched_label = fetched_myt.strftime("%d %b %Y • %H:%M:%S MYT")
+                            age_seconds = max(0, int((pd.Timestamp.now(tz="UTC") - fetched_dt).total_seconds()))
+                            age_minutes, age_remaining_seconds = divmod(age_seconds, 60)
+                            if age_minutes >= 60:
+                                age_hours, age_minutes = divmod(age_minutes, 60)
+                                snapshot_age_label = f"{age_hours}h {age_minutes}m ago"
+                            else:
+                                snapshot_age_label = f"{age_minutes}m {age_remaining_seconds}s ago"
+                        else:
+                            fetched_label = fetched_value
+                            snapshot_age_label = "Age unavailable"
+                    except Exception:
+                        fetched_label = fetched_value
+                        snapshot_age_label = "Age unavailable"
+
+                    st.markdown("""
+                    <style>
+                    .lt-hero{padding:22px 24px;border-radius:18px;background:linear-gradient(115deg,#171923 0%,#2a1822 52%,#151720 100%);border:1px solid rgba(227,38,69,.48);box-shadow:0 12px 34px rgba(0,0,0,.22);margin:5px 0 16px;}
+                    .lt-kicker{font-size:.72rem;letter-spacing:2px;color:#ff8798;font-weight:800;text-transform:uppercase;}
+                    .lt-event{font-size:clamp(1.2rem,2.4vw,2rem);font-weight:900;color:#fff;line-height:1.2;margin-top:7px;}
+                    .lt-sub{color:#c7c9d3;font-size:.86rem;margin-top:8px;}
+                    .lt-status{display:inline-block;margin-top:12px;padding:5px 11px;border-radius:99px;background:rgba(227,38,69,.2);border:1px solid rgba(255,110,130,.45);color:#ffdce2;font-size:.75rem;font-weight:800;letter-spacing:.7px;}
+                    .lt-podium{border:1px solid rgba(255,255,255,.12);border-radius:16px;padding:14px;background:linear-gradient(145deg,#20232d,#14161d);min-height:0;}
+                    .lt-podium-rank{font-size:.75rem;font-weight:900;letter-spacing:1px;color:#ff8798;}
+                    .lt-podium-name{font-size:1.08rem;font-weight:850;color:#fff;margin-top:7px;}
+                    .lt-podium-meta{font-size:.8rem;color:#b8bdc9;margin-top:5px;}
+                    .lt-podium-time{font-size:1.15rem;font-weight:850;color:#fff;margin-top:13px;font-variant-numeric:tabular-nums;}
+                    </style>
+                    """, unsafe_allow_html=True)
+                    st.markdown(
+                        f"""<div class="lt-hero"><div class="lt-kicker">MotoGP • Timing Control</div>
+                        <div class="lt-event">{event_name}</div>
+                        <div class="lt-sub">Session: <b>{session_name}</b> &nbsp; • &nbsp; Snapshot captured: {fetched_label} ({snapshot_age_label})</div>
+                        <div class="lt-status">SESSION STATUS: {session_status.upper()}</div></div>""",
+                        unsafe_allow_html=True
+                    )
+
+                    total_riders = len(live_df)
+                    classified = live_df[live_df["position"].fillna(-1) > 0].copy() if "position" in live_df.columns else live_df.copy()
+                    unclassified_count = total_riders - len(classified)
+                    _lap_max = pd.to_numeric(live_df.get("number_of_laps", pd.Series(dtype=float)), errors="coerce").max()
+                    max_lap = int(_lap_max) if pd.notna(_lap_max) else 0
+                    team_count = live_df["team_name"].nunique() if "team_name" in live_df.columns else 0
+                    k1, k2, k3, k4 = st.columns(4)
+                    k1.metric("Riders in Snapshot", f"{total_riders:,}")
+                    k2.metric("Classified Positions", f"{len(classified):,}")
+                    k3.metric("Highest Lap Count", f"{max_lap:,}")
+                    k4.metric("Teams Represented", f"{team_count:,}")
+                    if unclassified_count:
+                        st.caption(f"{unclassified_count} rider(s) have no classified position in this snapshot and appear at the bottom of the leaderboard.")
+
+                    # Premium MotoGP-style podium cards
+                    st.markdown("""
+                    <style>
+                    .lt-section-kicker{color:#ff526d;font-size:.70rem;font-weight:900;letter-spacing:2.4px;text-transform:uppercase;margin:2px 0 7px}
+                    .lt-section-title{font-size:1.55rem;font-weight:900;letter-spacing:-.5px;color:#f7f7fa;margin:0 0 5px}
+                    .lt-section-copy{color:#aeb4c2;font-size:.86rem;margin:0 0 16px}
+                    .lt-podium-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:15px;margin:12px 0 22px}
+                    .lt-podium-card{position:relative;overflow:hidden;min-height:235px;padding:16px 17px 17px;border-radius:17px;
+                      background:linear-gradient(145deg,rgba(37,40,51,.98),rgba(17,18,24,.98) 62%,rgba(49,19,29,.96));
+                      border:1px solid rgba(255,255,255,.13);box-shadow:0 14px 30px rgba(0,0,0,.30),inset 0 1px 0 rgba(255,255,255,.07);
+                      transform:perspective(900px) rotateX(1.5deg);transition:transform .22s ease,border-color .22s ease,box-shadow .22s ease}
+                    .lt-podium-card:hover{transform:perspective(900px) rotateX(0deg) translateY(-5px);border-color:rgba(255,64,92,.75);box-shadow:0 18px 36px rgba(0,0,0,.42),0 0 24px rgba(227,38,69,.13)}
+                    .lt-podium-card:after{content:"";position:absolute;right:-42px;top:-55px;width:155px;height:155px;border-radius:50%;
+                      background:radial-gradient(circle,rgba(239,48,77,.22),rgba(239,48,77,0) 70%);pointer-events:none}
+                    .lt-podium-top{display:flex;justify-content:space-between;align-items:center;position:relative;z-index:1}
+                    .lt-podium-rank{font-size:.70rem;font-weight:950;letter-spacing:1.7px;color:#ff647c}
+                    .lt-podium-number{font-size:1.55rem;font-weight:950;color:rgba(255,255,255,.14);font-style:italic}
+                    .lt-podium-main{display:flex;align-items:center;gap:13px;margin-top:15px;position:relative;z-index:1}
+                    .lt-podium-photo{width:88px;height:104px;object-fit:cover;object-position:top center;border-radius:11px;
+                      background:linear-gradient(145deg,#303442,#151720);border:1px solid rgba(255,255,255,.15)}
+                    .lt-podium-placeholder{width:88px;height:104px;border-radius:11px;display:flex;align-items:center;justify-content:center;
+                      font-size:2.5rem;background:linear-gradient(145deg,#343846,#171922);border:1px solid rgba(255,255,255,.12)}
+                    .lt-podium-name{font-size:1.04rem;line-height:1.18;font-weight:950;color:#fff;text-transform:uppercase}
+                    .lt-podium-team{font-size:.75rem;color:#b9c0ce;margin-top:7px;line-height:1.35}
+                    .lt-podium-time{font-size:1.25rem;font-weight:950;letter-spacing:.2px;color:#fff;margin-top:14px;font-variant-numeric:tabular-nums}
+                    .lt-podium-label{font-size:.65rem;color:#8e96a7;text-transform:uppercase;letter-spacing:1.5px;margin-top:2px}
+                    .lt-chart-shell{padding:14px 16px 8px;border:1px solid rgba(255,255,255,.10);border-radius:16px;
+                      background:linear-gradient(145deg,rgba(29,31,40,.96),rgba(17,18,24,.98));box-shadow:0 12px 28px rgba(0,0,0,.20);margin:8px 0 18px}
+                    @media(max-width:800px){.lt-podium-grid{grid-template-columns:1fr}.lt-podium-card{min-height:190px}}
+                    </style>
+                    """, unsafe_allow_html=True)
+
+                    st.markdown(
+                        '<div class="lt-section-kicker">Race snapshot • Live leaderboard</div>'
+                        '<div class="lt-section-title">🏆 Podium Contenders</div>'
+                        '<div class="lt-section-copy">The three highest classified riders in the latest stored timing snapshot.</div>',
+                        unsafe_allow_html=True
+                    )
+
+                    podium = classified.sort_values("position").head(3)
+                    if podium.empty:
+                        st.info("No classified rider positions are available in this snapshot.")
+                    else:
+                        rank_labels = {1: "P1 • LEADER", 2: "P2 • CHASER", 3: "P3 • PODIUM"}
+                        cards = []
+                        for _, rider_row in podium.iterrows():
+                            first_name = str(rider_row.get("rider_name", "")).strip()
+                            surname = str(rider_row.get("rider_surname", "")).strip()
+                            full_name = " ".join(
+                                x for x in [first_name, surname] if x and x.lower() != "nan"
+                            ) or "Unknown Rider"
+                            pos_num = pd.to_numeric(pd.Series([rider_row.get("position")]), errors="coerce").iloc[0]
+                            pos = int(pos_num) if pd.notna(pos_num) else 0
+                            rider_no = html.escape(str(rider_row.get("rider_number", "—")))
+                            team = html.escape(str(rider_row.get("team_name", "Team unavailable")))
+                            rider_name = html.escape(full_name)
+                            timing = html.escape(str(rider_row.get("lap_time", "—")))
+                            image_path = get_rider_image(full_name)
+                            image_html = '<div class="lt-podium-placeholder">🏍️</div>'
+                            if image_path:
+                                try:
+                                    image_file = Path(image_path)
+                                    if image_file.exists():
+                                        suffix = image_file.suffix.lower()
+                                        mime = "image/png" if suffix == ".png" else "image/jpeg"
+                                        encoded = base64.b64encode(image_file.read_bytes()).decode("ascii")
+                                        image_html = f'<img class="lt-podium-photo" src="data:{mime};base64,{encoded}" alt="{rider_name}">'
+                                except Exception:
+                                    pass
+                            rank_text = rank_labels.get(pos, f"P{pos} • CLASSIFIED")
+                            cards.append(
+                                f'<div class="lt-podium-card">'
+                                f'<div class="lt-podium-top"><span class="lt-podium-rank">{rank_text}</span>'
+                                f'<span class="lt-podium-number">#{rider_no}</span></div>'
+                                f'<div class="lt-podium-main">{image_html}<div>'
+                                f'<div class="lt-podium-name">{rider_name}</div>'
+                                f'<div class="lt-podium-team">{team}</div></div></div>'
+                                f'<div class="lt-podium-time">{timing}</div>'
+                                f'<div class="lt-podium-label">Timing value from API</div></div>'
+                            )
+                        st.markdown('<div class="lt-podium-grid">' + "".join(cards) + '</div>', unsafe_allow_html=True)
+
+                    # Time-gap chart: real API values only, no fabricated circuit or telemetry.
+                    st.markdown(
+                        '<div class="lt-section-kicker">Performance comparison</div>'
+                        '<div class="lt-section-title">📊 Gap to the Leader</div>'
+                        '<div class="lt-section-copy">Compare how far each classified rider is behind P1. A shorter bar means a smaller time gap.</div>',
+                        unsafe_allow_html=True
+                    )
+                    gap_chart_data = classified.copy()
+                    if "gap_first" in gap_chart_data.columns:
+                        gap_chart_data["gap_first"] = pd.to_numeric(gap_chart_data["gap_first"], errors="coerce")
+                        gap_chart_data = gap_chart_data.dropna(subset=["gap_first"])
+                        gap_chart_data = gap_chart_data.sort_values(["gap_first", "position"], ascending=[True, True]).head(10)
+                        if not gap_chart_data.empty:
+                            gap_chart_data["Rider"] = (
+                                gap_chart_data.get("rider_name", pd.Series("", index=gap_chart_data.index)).fillna("").astype(str).str.strip()
+                                + " " +
+                                gap_chart_data.get("rider_surname", pd.Series("", index=gap_chart_data.index)).fillna("").astype(str).str.strip()
+                            ).str.strip()
+                            fig_gap = px.bar(
+                                gap_chart_data.sort_values("gap_first", ascending=True),
+                                x="gap_first", y="Rider", orientation="h", color="gap_first",
+                                color_continuous_scale=["#27d6a1", "#f6c453", "#ef3555"],
+                                hover_data={"position": True, "rider_number": True, "gap_first": ":.3f"},
+                                labels={"gap_first": "Gap to leader (seconds)", "Rider": "", "position": "Position", "rider_number": "Rider No."},
+                                title="TOP 10 • TIME GAP COMPARISON"
+                            )
+                            fig_gap.update_layout(
+                                height=430, paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
+                                font=dict(color="#e9edf5", family="Arial"),
+                                title=dict(font=dict(size=15, color="#f5f6fa")),
+                                margin=dict(l=12, r=18, t=55, b=28),
+                                coloraxis_showscale=False,
+                                xaxis=dict(title="Seconds behind leader", gridcolor="rgba(255,255,255,.09)", zeroline=False),
+                                yaxis=dict(title="", gridcolor="rgba(0,0,0,0)", tickfont=dict(size=12)),
+                                bargap=.32
+                            )
+                            fig_gap.update_traces(marker_line_width=0, hovertemplate="<b>%{y}</b><br>Gap: %{x:.3f} s<extra></extra>")
+                            st.plotly_chart(fig_gap, **STRETCH, config={"displayModeBar": False})
+                        else:
+                            st.info("Gap-to-leader values are not available in this snapshot.")
+                    else:
+                        st.info("The API did not provide a gap-to-leader field for this snapshot.")
+
+                    st.divider()
+                    st.subheader("📡 Live Timing Leaderboard")
+                    st.caption("P = classified position. NC / N/A = no positive classified position is available in this snapshot. Gap to Leader = time difference from P1.")
+                    f1, f2 = st.columns([1, 2])
+                    with f1:
+                        team_options = ["All Teams"] + sorted(live_df["team_name"].dropna().astype(str).unique().tolist()) if "team_name" in live_df.columns else ["All Teams"]
+                        selected_team = st.selectbox("Filter Team", team_options, key="live_timing_team_filter")
+                    with f2:
+                        search_rider = st.text_input("Find Rider", placeholder="Type a rider name or number...", key="live_timing_rider_search")
+                    leaderboard = live_df.copy()
+                    if selected_team != "All Teams" and "team_name" in leaderboard.columns:
+                        leaderboard = leaderboard[leaderboard["team_name"].astype(str) == selected_team]
+                    if search_rider.strip():
+                        searchable = leaderboard.get("rider_name", pd.Series("", index=leaderboard.index)).astype(str) + " " + leaderboard.get("rider_surname", pd.Series("", index=leaderboard.index)).astype(str) + " " + leaderboard.get("rider_number", pd.Series("", index=leaderboard.index)).astype(str)
+                        leaderboard = leaderboard[searchable.str.contains(search_rider.strip(), case=False, na=False)]
+
+                    display = leaderboard.copy()
+                    if {"rider_name", "rider_surname"}.issubset(display.columns):
+                        display["Rider"] = (display["rider_name"].fillna("").astype(str).str.strip() + " " + display["rider_surname"].fillna("").astype(str).str.strip()).str.strip()
+                    else:
+                        display["Rider"] = display.get("rider_name", "Unknown Rider")
+                    display["Position"] = display["position"].apply(lambda x: f"P{int(x)}" if pd.notna(x) and float(x) > 0 else "NC / N/A") if "position" in display.columns else "N/A"
+                    display_columns = ["Position", "rider_number", "Rider", "team_name", "lap_time", "number_of_laps", "last_lap_time", "gap_first", "gap_previous", "on_pit"]
+                    display_columns = [c for c in display_columns if c in display.columns]
+                    display = display[display_columns].rename(columns={"Position":"Position","rider_number":"Rider No.","team_name":"Team","lap_time":"Timing / Total Time","number_of_laps":"Laps","last_lap_time":"Last Lap","gap_first":"Gap to Leader (s)","gap_previous":"Gap to Previous (s)","on_pit":"On Pit Lane"})
+                    st.dataframe(display, **STRETCH, hide_index=True, height=520)
+                    add_download_csv(leaderboard, "motogp_live_timing_snapshot.csv", "Download Timing Snapshot")
+
+                    # Team performance summary
+                    if "team_name" in live_df.columns:
+                        st.subheader("🛠️ Team Performance Snapshot")
+                        team_source = live_df.copy()
+                        if "position" in team_source.columns:
+                            team_source["position"] = pd.to_numeric(team_source["position"], errors="coerce")
+                            team_source.loc[team_source["position"] <= 0, "position"] = np.nan
+                        team_summary = team_source.groupby("team_name", dropna=False).agg(
+                            riders=("rider_id", "nunique") if "rider_id" in team_source.columns else ("rider_name", "count"),
+                            best_position=("position", "min") if "position" in team_source.columns else ("timing_order", "min"),
+                            highest_lap=("number_of_laps", "max") if "number_of_laps" in team_source.columns else ("rider_id", "count")
+                        ).reset_index().sort_values("best_position", na_position="last")
+                        st.caption(
+                            "Best classified position of each team in this snapshot. "
+                            "A smaller number means a better result."
+                        )
+                        team_chart = team_summary.copy()
+                        team_chart["best_position"] = pd.to_numeric(team_chart["best_position"], errors="coerce")
+                        team_chart = team_chart.dropna(subset=["best_position"]).sort_values(
+                            "best_position", ascending=False
+                        )
+                        if not team_chart.empty:
+                            standard_chart(
+                                px.bar(
+                                    team_chart,
+                                    x="best_position",
+                                    y="team_name",
+                                    orientation="h",
+                                    color="riders",
+                                    hover_data=["highest_lap"],
+                                    labels={
+                                        "best_position": "Best position (lower = better)",
+                                        "team_name": "Team",
+                                        "riders": "Riders",
+                                        "highest_lap": "Highest lap",
+                                    },
+                                    title="Best Position by Team",
+                                ),
+                                height=max(360, 34 * len(team_chart)),
+                            )
+                        else:
+                            st.info("Team positions are not available in this snapshot.")
+
+                    # Circuit / event showcase. The live endpoint currently exposes event_name,
+                    # not a dedicated circuit_name field, so only a clearly mapped venue is shown.
+                    st.subheader("🏟️ Grand Prix & Circuit Showcase")
+                    circuit_aliases = {
+                        "qatar": "Lusail International Circuit",
+                        "thai": "Chang International Circuit",
+                        "malaysia": "Sepang International Circuit",
+                        "malaysian": "Sepang International Circuit",
+                        "indonesian": "Mandalika International Street Circuit",
+                        "americas": "Circuit of the Americas",
+                        "spanish": "Circuito de Jerez",
+                        "italian": "Mugello Circuit",
+                        "dutch": "TT Circuit Assen",
+                        "german": "Sachsenring",
+                        "british": "Silverstone Circuit",
+                        "austrian": "Red Bull Ring",
+                    }
+                    event_lower = event_name.lower()
+                    circuit_name = next((venue for token, venue in circuit_aliases.items() if token in event_lower), None)
+                    if circuit_name:
+                        photo_url, layout_url = get_circuit_images(circuit_name)
+                        image_left, image_right = st.columns(2)
+                        with image_left:
+                            st.markdown(f"**{circuit_name} — Circuit Photo**")
+                            if photo_url:
+                                st.image(photo_url, **STRETCH)
+                            else:
+                                st.info("Circuit photograph was not found in the image source.")
+                        with image_right:
+                            st.markdown("**Track Layout**")
+                            if layout_url:
+                                st.image(layout_url, **STRETCH)
+                            else:
+                                st.info("Track layout was not found in the image source.")
+                    else:
+                        st.info(f"Event received from API: {event_name}. The Live Timing table does not include a dedicated circuit field, so a circuit image is not guessed for this event.")
+
+                    st.divider()
+                    st.subheader("🕒 Snapshot Details & Data Notes")
+                    note1, note2 = st.columns(2)
+                    with note1:
+                        st.write(f"**Captured at:** {fetched_label}")
+                        st.write(f"**Snapshot age:** {snapshot_age_label}")
+                        st.write(f"**Event:** {event_name}")
+                        st.write(f"**Session:** {session_name}")
+                        st.write(f"**Session status:** {session_status}")
+                    with note2:
+                        st.info("The MYT clock above updates every second. Race timing is the latest snapshot stored in Hive, not a continuous live stream. “Reload Hive Snapshot” only reloads stored Hive data; run the MotoGP collector and ETL/Hive load process first to create a newer snapshot.")
+                    st.caption("Source: MotoGP timing-gateway/livetiming-lite response collected by the project ETL and stored in motogp_dw.motogp_live_timing_typed.")
+            except Exception as error:
+                st.error("Live Timing could not be displayed.")
+                st.exception(error)
+
+        auto_refresh = st.toggle("Auto-refresh every 30 seconds", value=True, key="live_timing_auto_refresh")
+        if auto_refresh and hasattr(st, "fragment"):
+            st.fragment(run_every=30)(_render_live_board)()
+        else:
+            _render_live_board()
+
+
+
+
+# =========================================================
+# 02 INDIVIDUAL RIDER ANALYSIS
+# =========================================================
+elif page == "02. Individual Rider Analysis":
+    page_header("Individual Rider Analysis", "Career form, finishing distribution, circuit strengths and 3D race trajectories for any rider.", "Race & Performance", ["Rider deep-dive"])
+    riders = sorted(rider_df["rider_name"].dropna().unique()) if "rider_name" in rider_df else []
+    if not riders:
+        st.warning("Rider data is unavailable.")
+    else:
+        chosen = st.selectbox("Select Rider", riders)
+        history = valid_df[valid_df["rider_name"] == chosen].copy()
+        seasons = sorted(history["season_year"].dropna().astype(int).unique())
+        c1, c2 = st.columns(2)
+        with c1:
+            selected_seasons = st.multiselect("Season", seasons, default=seasons)
+        with c2:
+            selected_sessions = st.multiselect("Session", ["RAC", "SPR"], default=["RAC", "SPR"])
+        history = history[
+            history["season_year"].isin(selected_seasons)
+            & history["session_type"].isin(selected_sessions)
+        ]
+        profile = rider_df[rider_df["rider_name"] == chosen]
+        entries = metric_or_zero(profile, "total_entries")
+        points = metric_or_zero(profile, "total_points")
+        podiums = metric_or_zero(profile, "podium_finishes")
+        avg_pos = history["position"].mean() if not history.empty else np.nan
+        img = get_rider_image(chosen)
+        p1, p2 = st.columns([1, 3])
+        with p1:
+            if img:
+                st.image(str(img), **STRETCH)
+            else:
+                rider_placeholder(chosen)
+        with p2:
+            st.subheader(chosen)
+            a, b, c, d = st.columns(4)
+            a.metric("Points", fmt(points))
+            b.metric("Entries", fmt(entries))
+            c.metric("Podiums", fmt(podiums))
+            d.metric("Avg Position", f"{avg_pos:.2f}" if pd.notna(avg_pos) else "N/A")
+
+        if history.empty:
+            st.info("No rider records for the selected filters.")
+        else:
+            by_season = history.groupby("season_year", as_index=False).agg(
+                points=("points", "sum"),
+                avg_position=("position", "mean"),
+                wins=("position", lambda x: (x == 1).sum()),
+                podiums=("position", lambda x: (x <= 3).sum())
+            )
+            rider_tabs = st.tabs(["📈 Season Form", "🎯 Profile", "📊 Distribution", "🏁 Circuits & Speed", "🎞️ Animation & 3D", "🗂️ Data"])
+            with rider_tabs[0]:
+                st.subheader("Championship Points Trend")
+                standard_chart(px.line(by_season, x="season_year", y="points", markers=True))
+                st.subheader("Wins and Podiums by Season")
+                standard_chart(px.bar(by_season, x="season_year", y=["wins", "podiums"], barmode="group"))
+
+            with rider_tabs[1]:
+                st.subheader("Rider KPI Radar")
+                radar_values = {
+                    "Points": points,
+                    "Podiums": podiums,
+                    "Wins": int((history["position"] == 1).sum()),
+                    "Top 10": int((history["position"] <= 10).sum()),
+                    "Entries": len(history)
+                }
+                radar = pd.DataFrame({"KPI": list(radar_values.keys()), "Value": list(radar_values.values())})
+                # Min-max scale only for visual comparison; raw values remain in hover.
+                max_value = max(radar["Value"].max(), 1)
+                radar["Normalized"] = radar["Value"] / max_value * 100
+                fig = px.line_polar(radar, r="Normalized", theta="KPI", line_close=True,
+                                    hover_data={"Value": True, "Normalized": False})
+                fig.update_traces(fill="toself")
+                standard_chart(fig)
+
+            with rider_tabs[2]:
+                st.subheader("Finishing Position — Box and Whisker")
+                standard_chart(px.box(history, x="session_type", y="position", color="session_type",
+                                      points="all", labels={"position": "Finishing Position"}))
+                st.subheader("Finishing Position Histogram")
+                standard_chart(px.histogram(history, x="position", nbins=20,
+                                             labels={"position": "Finishing Position"}))
+            with rider_tabs[3]:
+                st.subheader("Average Speed by Season")
+                speed = history[history["average_speed_kmh"] > 0].groupby("season_year", as_index=False).agg(
+                    average_speed=("average_speed_kmh", "mean")
+                )
+                if not speed.empty:
+                    standard_chart(px.line(speed, x="season_year", y="average_speed", markers=True))
+                st.subheader("Circuit Performance")
+                circuits = history.groupby("circuit_name", as_index=False).agg(
+                    points=("points", "sum"), avg_position=("position", "mean"),
+                    entries=("position", "count")
+                ).sort_values("points", ascending=False).head(15)
+                standard_chart(px.bar(circuits.sort_values("points"), x="points", y="circuit_name",
+                                      orientation="h", hover_data=["avg_position", "entries"]))
+
+            with rider_tabs[4]:
+                # ---------- Animated rider + 3D views ----------
+
+                st.subheader("🏍️ Rider Race Run — Animation")
+                run = history.dropna(subset=["position"]).copy()
+                if "session_date" in run.columns:
+                    run = run.sort_values(["session_date", "session_type"])
+                run = run.reset_index(drop=True)
+                run["race_no"] = np.arange(1, len(run) + 1)
+                if len(run) >= 2:
+                    run["label"] = (run["season_year"].astype(int).astype(str) + " · " +
+                                    run.get("event_name", run["circuit_name"]).astype(str) + " · " + run["session_type"].astype(str))
+                    idx = np.unique(np.linspace(0, len(run) - 1, min(len(run), 120)).astype(int))
+                    fig = go.Figure(
+                        data=[
+                            go.Scatter(x=run["race_no"], y=run["position"], mode="lines",
+                                       line=dict(color="rgba(255,255,255,.18)", width=2, dash="dot"),
+                                       hoverinfo="skip", name="Full season path"),
+                            go.Scatter(x=run["race_no"][:1], y=run["position"][:1], mode="lines",
+                                       line=dict(color="#e32645", width=5), name="Trail"),
+                            go.Scatter(x=run["race_no"][:1], y=run["position"][:1], mode="text", text=["🏍️"],
+                                       textfont=dict(size=36), hovertext=run["label"][:1], name="Rider"),
+                        ],
+                        frames=[go.Frame(name=str(i), traces=[1, 2], data=[
+                            go.Scatter(x=run["race_no"][: i + 1], y=run["position"][: i + 1], mode="lines",
+                                       line=dict(color="#e32645", width=5)),
+                            go.Scatter(x=[run["race_no"][i]], y=[run["position"][i]], mode="text", text=["🏍️"],
+                                       textfont=dict(size=36),
+                                       hovertext=[f"{run['label'][i]} → P{int(run['position'][i])}"]),
+                        ]) for i in idx],
+                    )
+                    fig.update_layout(
+                        title=f"{chosen} — finishing position race by race (P1 at the top)",
+                        xaxis=dict(title="Race number", range=[0, len(run) + 1]),
+                        yaxis=dict(title="Finishing position", autorange="reversed",
+                                   range=[max(run["position"].max(), 20) + 1, 0]),
+                        showlegend=False,
+                        updatemenus=[dict(type="buttons", x=0.0, y=1.18, direction="left", buttons=[
+                            dict(label="▶ Play", method="animate", args=[None, dict(
+                                frame=dict(duration=120, redraw=True), fromcurrent=True, transition=dict(duration=60))]),
+                            dict(label="⏸ Pause", method="animate", args=[[None], dict(
+                                frame=dict(duration=0, redraw=False), mode="immediate")]),
+                        ])],
+                        sliders=[dict(currentvalue=dict(prefix="Race #"), pad=dict(t=40), steps=[
+                            dict(label=str(int(run["race_no"][i])), method="animate",
+                                 args=[[str(i)], dict(mode="immediate", frame=dict(duration=0, redraw=True))])
+                            for i in idx])],
+                    )
+                    standard_chart(fig, height=520)
+
+                    st.subheader("🧊 3D Rider Trajectory")
+                    run3d = run.copy()
+                    run3d["season_label"] = run3d["season_year"].astype(int)
+                    run3d["points_f"] = pd.to_numeric(run3d["points"], errors="coerce").fillna(0)
+                    fig3d = go.Figure(go.Scatter3d(
+                        x=run3d["race_no"], y=run3d["season_label"], z=run3d["position"],
+                        mode="lines+markers", hovertext=run3d["label"],
+                        line=dict(color=run3d["position"], colorscale="RdYlGn_r", width=6),
+                        marker=dict(size=4 + run3d["points_f"] / 4, color=run3d["position"],
+                                    colorscale="RdYlGn_r", showscale=True, colorbar=dict(title="Position")),
+                    ))
+                    fig3d.update_layout(scene=dict(
+                        xaxis_title="Race number", yaxis_title="Season",
+                        zaxis=dict(title="Position (P1 on top)", autorange="reversed"),
+                        camera=dict(eye=dict(x=1.6, y=-1.6, z=0.8))),
+                        title="Race number × Season × Finishing position")
+                    standard_chart(fig3d, height=600)
+
+                    piv = history.pivot_table(index="circuit_name", columns="season_year",
+                                              values="position", aggfunc="mean")
+                    if piv.shape[0] >= 2 and piv.shape[1] >= 2:
+                        st.subheader("🏔️ 3D Circuit Performance Surface")
+                        surf = go.Figure(go.Surface(z=piv.values, x=[int(c) for c in piv.columns], y=list(piv.index),
+                                                    colorscale="RdYlGn_r", colorbar=dict(title="Avg pos")))
+                        surf.update_layout(scene=dict(xaxis_title="Season", yaxis_title="Circuit",
+                                                      zaxis=dict(title="Avg position", autorange="reversed")),
+                                           title="Average finishing position per circuit and season")
+                        standard_chart(surf, height=620)
+                    st.caption("Drag to rotate the 3D charts. Press Play to watch the rider through the season.")
+                else:
+                    st.info("At least two classified races are needed for the animation and 3D views.")
+
+            with rider_tabs[5]:
+                add_download_csv(history, f"{normalize_rider_name(chosen)}_rider_history.csv")
+                show_table(by_season)
+
+# =========================================================
+# 03 TEAM ANALYSIS
+# =========================================================
+elif page == "03. Team Analysis":
+    page_header("Team Performance Centre", "Team profiles, rider line-ups and season-by-season points progression.", "Race & Performance", ["2020–2026"])
+
+    required_team_fields = {"team_name", "season_year", "rider_name", "points"}
+    if required_team_fields.issubset(raw_df.columns):
+        team_data = valid_df.copy()
+        team_data["season_year"] = pd.to_numeric(team_data["season_year"], errors="coerce")
+        team_data["points"] = pd.to_numeric(team_data["points"], errors="coerce").fillna(0)
+        team_data = team_data.dropna(subset=["team_name", "season_year"])
+        team_data["season_year"] = team_data["season_year"].astype(int)
+        team_data = team_data[team_data["season_year"].between(2020, 2026)]
+
+        if team_data.empty:
+            st.warning("No team records are available for seasons 2020–2026.")
+        else:
+            # Animated hero banner: visual enhancement only; all statistics remain Hive-backed.
+            st.markdown("""
+            <style>
+            [data-testid="stImage"] img { max-height: 220px; width: 100%; object-fit: contain; border-radius: 10px; }
+            @keyframes teamGlow {
+                0% { box-shadow: 0 0 8px rgba(227,38,69,.12); }
+                50% { box-shadow: 0 0 24px rgba(227,38,69,.34); }
+                100% { box-shadow: 0 0 8px rgba(227,38,69,.12); }
+            }
+            .team-hero {
+                padding: 20px 22px; border-radius: 16px; margin: 4px 0 18px;
+                background: linear-gradient(110deg,#171923 0%,#29202a 55%,#171923 100%);
+                border: 1px solid rgba(227,38,69,.38);
+                animation: teamGlow 3.2s ease-in-out infinite;
+            }
+            .team-hero-title { color: white; font-size: 1.35rem; font-weight: 850; }
+            .team-hero-sub { color: #c5c7d1; font-size: .88rem; margin-top: 5px; }
+            .team-kpi-grid {
+                display: grid;
+                grid-template-columns: repeat(3, minmax(0, 1fr));
+                gap: 9px;
+                width: 100%;
+                margin-top: 13px;
+            }
+            .team-kpi-card {
+                min-width: 0;
+                min-height: 92px;
+                padding: 13px 10px 12px;
+                border: 1px solid rgba(255,255,255,.12);
+                border-top: 3px solid #e32645;
+                border-radius: 14px;
+                background: linear-gradient(145deg, #1d1e26, #15161c);
+                box-sizing: border-box;
+                overflow: hidden;
+            }
+            .team-kpi-label {
+                color: #aeb5c5;
+                font-size: clamp(11px, 1vw, 13px);
+                line-height: 1.3;
+                margin-bottom: 8px;
+                white-space: nowrap;
+            }
+            .team-kpi-value {
+                color: #ffffff;
+                font-size: clamp(17px, 2.05vw, 27px);
+                line-height: 1.15;
+                font-weight: 850;
+                letter-spacing: -.5px;
+                white-space: nowrap;
+                overflow: visible;
+                text-overflow: clip;
+                font-variant-numeric: tabular-nums;
+            }
+            @media (max-width: 1100px) {
+                .team-kpi-grid { gap: 6px; }
+                .team-kpi-card { padding: 11px 7px; }
+                .team-kpi-value { font-size: clamp(15px, 1.7vw, 22px); }
+            }
+            @media (max-width: 700px) {
+                .team-kpi-grid { gap: 5px; }
+                .team-kpi-card { min-height: 82px; padding: 10px 6px; }
+                .team-kpi-value { font-size: clamp(14px, 4vw, 19px); }
+            }
+            </style>
+            <div class="team-hero">
+              <div class="team-hero-title">🏆 TEAM CHAMPIONSHIP • 2020–2026</div>
+              <div class="team-hero-sub">Explore team history, rider line-ups and points progression.</div>
+            </div>
+            """, unsafe_allow_html=True)
+
+            season_values = sorted(team_data["season_year"].unique().tolist())
+            selected_team_season = st.selectbox(
+                "Select Season", ["All Seasons"] + season_values, key="team_analysis_season"
+            )
+            display_data = team_data.copy()
+            if selected_team_season != "All Seasons":
+                display_data = display_data[display_data["season_year"] == selected_team_season]
+
+            team_summary = display_data.groupby("team_name", as_index=False).agg(
+                total_points=("points", "sum"),
+                total_entries=("rider_name", "count"),
+                riders=("rider_name", "nunique")
+            ).sort_values("total_points", ascending=False)
+
+            total_team_points = int(display_data["points"].sum())
+            total_teams = display_data["team_name"].nunique()
+            total_rider_entries = len(display_data)
+            k1, k2, k3, k4 = st.columns(4)
+            k1.metric("Teams", fmt(total_teams))
+            k2.metric("Rider Entries", fmt(total_rider_entries))
+            k3.metric("Championship Points", fmt(total_team_points))
+            k4.metric("Seasons", fmt(display_data["season_year"].nunique()))
+
+            st.subheader("📸 Team Gallery & Rider Line-up")
+            st.caption(
+                "Rider rosters are deduplicated by rider. In All Seasons mode, each rider "
+                "is assigned only to their latest recorded team, preventing former-team duplicates."
+            )
+
+            # A rider can change teams across seasons. Use the latest team assignment
+            # in All Seasons mode rather than showing the same rider for old and new teams.
+            if selected_team_season == "All Seasons":
+                roster_source = team_data.sort_values("season_year").drop_duplicates(
+                    subset=["rider_name"], keep="last"
+                )
+            else:
+                roster_source = display_data.sort_values("season_year").drop_duplicates(
+                    subset=["rider_name"], keep="last"
+                )
+
+            for row_start in range(0, min(len(team_summary), 12), 3):
+                card_cols = st.columns(3)
+                for col, (_, team_row) in zip(card_cols, team_summary.iloc[row_start:row_start + 3].iterrows()):
+                    team_name = str(team_row["team_name"])
+                    with col:
+                        with st.container(border=True):
+                            st.markdown(f"**{team_name}**")
+                            logo_url = get_commons_logo(team_logo_search_name(team_name))
+                            if logo_url:
+                                st.image(logo_url, width=115, caption="Team / manufacturer logo")
+                            else:
+                                initials = "".join(word[0] for word in team_name.split()[:3]).upper()
+                                st.markdown(
+                                    f"<div style='height:70px;display:flex;align-items:center;justify-content:center;"
+                                    f"background:linear-gradient(135deg,#252a38,#11131b);border:1px solid #454957;"
+                                    f"border-radius:12px;color:white;font-weight:900;font-size:1.15rem'>{initials}</div>",
+                                    unsafe_allow_html=True
+                                )
+                                st.caption("Team logo unavailable from Wikimedia Commons")
+
+                            team_riders = roster_source[roster_source["team_name"].astype(str) == team_name]
+                            team_riders = team_riders.drop_duplicates(subset=["rider_name"], keep="last")
+                            if not team_riders.empty:
+                                rider_cols = st.columns(min(2, len(team_riders)))
+                                for rider_col, (_, rider_row) in zip(rider_cols, team_riders.head(2).iterrows()):
+                                    rider_name = str(rider_row["rider_name"]).strip()
+                                    rider_image = get_rider_image(rider_name)
+                                    with rider_col:
+                                        if rider_image:
+                                            st.image(str(rider_image), caption=rider_name, **STRETCH)
+                                        else:
+                                            st.markdown(
+                                                "<div style='height:190px;display:flex;align-items:center;justify-content:center;"
+                                                "background:linear-gradient(135deg,#242733,#11131a);border-radius:10px;font-size:2.5rem'>🏍️</div>",
+                                                unsafe_allow_html=True
+                                            )
+                                            st.caption(rider_name)
+                            else:
+                                st.caption("No rider roster recorded for this team in the latest selected data.")
+
+                            st.markdown(
+                                f"""
+                                <div class="team-kpi-grid">
+                                  <div class="team-kpi-card">
+                                    <div class="team-kpi-label">Points</div>
+                                    <div class="team-kpi-value">{fmt(team_row["total_points"])}</div>
+                                  </div>
+                                  <div class="team-kpi-card">
+                                    <div class="team-kpi-label">Entries</div>
+                                    <div class="team-kpi-value">{fmt(team_row["total_entries"])}</div>
+                                  </div>
+                                  <div class="team-kpi-card">
+                                    <div class="team-kpi-label">Riders (selected roster)</div>
+                                    <div class="team-kpi-value">{team_riders["rider_name"].nunique() if not team_riders.empty else 0}</div>
+                                  </div>
+                                </div>
+                                """,
+                                unsafe_allow_html=True
+                            )
+
+            st.divider()
+            st.subheader("📊 Team Championship Ranking")
+            standard_chart(px.bar(
+                team_summary.sort_values("total_points"),
+                x="total_points", y="team_name", orientation="h",
+                color="total_points", text="total_points", color_continuous_scale="Turbo",
+                labels={"total_points": "Championship Points", "team_name": "Team"},
+                title=f"Team points — {selected_team_season}"
+            ))
+
+            st.subheader("🎞️ Animated Team Points by Season")
+            season_team = team_data.groupby(["season_year", "team_name"], as_index=False).agg(
+                total_points=("points", "sum")
+            )
+            if not season_team.empty:
+                max_points = max(float(season_team["total_points"].max()), 1.0)
+                animated_fig = px.bar(
+                    season_team.sort_values(["season_year", "total_points"]),
+                    x="total_points", y="team_name", orientation="h",
+                    color="team_name", animation_frame="season_year",
+                    animation_group="team_name",
+                    range_x=[0, max_points * 1.15],
+                    title="Season-by-season team championship points",
+                    labels={"total_points": "Championship Points", "team_name": "Team"}
+                )
+                animated_fig.update_layout(
+                    height=560, margin=dict(l=20, r=20, t=65, b=20),
+                    yaxis={"categoryorder": "total ascending"},
+                    legend_title_text="Team"
+                )
+                st.plotly_chart(animated_fig, **STRETCH, theme=None)
+                st.caption("Use the Play button on the chart to animate the season progression.")
+
+            st.subheader("📈 Team Performance Trend")
+            trend_data = season_team.copy()
+            if not trend_data.empty:
+                standard_chart(px.line(
+                    trend_data, x="season_year", y="total_points", color="team_name",
+                    markers=True, hover_data=["total_points"],
+                    labels={"season_year": "Season", "total_points": "Points", "team_name": "Team"}
+                ), height=480)
+
+            left, right = st.columns(2)
+            with left:
+                st.subheader("Team Points Treemap")
+                standard_chart(px.treemap(team_summary, path=["team_name"], values="total_points"))
+            with right:
+                st.subheader("Team Performance Bubble Chart")
+                standard_chart(px.scatter(
+                    team_summary, x="total_entries", y="total_points",
+                    size="total_points", color="team_name", hover_name="team_name",
+                    size_max=48, labels={"total_entries": "Rider Entries", "total_points": "Points"}
+                ))
+
+            st.subheader("Team Performance Data")
+            show_table(team_summary)
+            add_download_csv(display_data, "motogp_team_analysis_selected_season.csv")
+    else:
+        st.warning("Team analysis needs team_name, season_year, rider_name and points fields in the Hive results.")
+
+# =========================================================
+# 04 CONSTRUCTOR ANALYSIS
+# =========================================================
+elif page == "04. Constructor Analysis":
+    page_header("Constructor Analysis", "Which manufacturers dominate the grid, and how concentrated the points really are.", "Race & Performance", ["Manufacturers"])
+    if {"constructor_name", "total_points"}.issubset(constructor_df.columns):
+        constructors = constructor_df.groupby("constructor_name", as_index=False).agg(
+            total_points=("total_points", "sum"),
+            total_entries=("total_entries", "sum") if "total_entries" in constructor_df else ("total_points", "count")
+        ).sort_values("total_points", ascending=False)
+        st.subheader("Constructor Championship Ranking")
+        standard_chart(px.bar(constructors, x="constructor_name", y="total_points"))
+        st.subheader("Constructor Pareto Analysis")
+        pareto = constructors.copy()
+        total = pareto["total_points"].sum()
+        pareto["cumulative_percentage"] = (
+            pareto["total_points"].cumsum() / total * 100 if total else 0
+        )
+        fig = go.Figure()
+        fig.add_bar(x=pareto["constructor_name"], y=pareto["total_points"], name="Points")
+        fig.add_scatter(x=pareto["constructor_name"], y=pareto["cumulative_percentage"],
+                        name="Cumulative %", yaxis="y2", mode="lines+markers")
+        fig.update_layout(yaxis2=dict(overlaying="y", side="right", range=[0, 100],
+                                      title="Cumulative Percentage"))
+        standard_chart(fig)
+        show_table(constructors)
+        add_download_csv(constructors, "motogp_constructor_analysis.csv")
+    else:
+        st.warning("Required constructor fields are not available.")
+
+# =========================================================
+# 05 RACE RESULTS
+# =========================================================
+elif page == "05. Race Results":
+    page_header("Race Results Explorer", "Filter every classified Grand Prix and Sprint by season, session and event.", "Race & Performance", ["Race + Sprint"])
+    data = valid_df.copy()
+    f1, f2, f3 = st.columns(3)
+    years = sorted(data["season_year"].dropna().astype(int).unique())
+    with f1:
+        year = st.selectbox("Season", ["All"] + years)
+    with f2:
+        session = st.selectbox("Session", ["All", "RAC", "SPR"])
+    with f3:
+        event_options = sorted(data["event_name"].dropna().unique()) if "event_name" in data else []
+        event = st.selectbox("Event", ["All"] + event_options)
+    if year != "All":
+        data = data[data["season_year"] == year]
+    if session != "All":
+        data = data[data["session_type"] == session]
+    if event != "All":
+        data = data[data["event_name"] == event]
+    st.metric("Filtered Result Records", fmt(len(data)))
+    if "session_date" in data and "points" in data:
+        timeline = data.groupby("session_date", as_index=False).agg(points=("points", "sum")).dropna()
+        st.subheader("Race Timeline")
+        if not timeline.empty:
+            standard_chart(px.line(timeline, x="session_date", y="points", markers=True))
+    if {"session_type", "rider_name"}.issubset(data.columns):
+        st.subheader("Session Type Distribution")
+        counts = data["session_type"].value_counts().rename_axis("session_type").reset_index(name="records")
+        standard_chart(px.pie(counts, names="session_type", values="records", hole=.45))
+    st.subheader("Race Classification")
+    result_cols = ["season_year", "event_name", "session_type", "rider_name",
+                   "constructor_name", "position", "points", "status"]
+    show_table(data.sort_values(["session_date", "position"], na_position="last")
+               if "session_date" in data else data, result_cols)
+    add_download_csv(data, "motogp_filtered_race_results.csv")
+
+# =========================================================
+# 06 CIRCUIT ANALYSIS
+# =========================================================
+elif page == "06. Circuit Analysis":
+    page_header("Circuit Gallery & Performance", "Every circuit in the dataset by season, with real photos and track maps from Wikipedia / Wikimedia Commons. Missing images are flagged, never invented.", "Race & Performance", ["Circuits"])
+
+    if {"circuit_name", "season_year"}.issubset(valid_df.columns):
+        circuit_year_data = valid_df.copy()
+        circuit_year_data["season_year"] = pd.to_numeric(circuit_year_data["season_year"], errors="coerce")
+        circuit_year_data = circuit_year_data.dropna(subset=["season_year", "circuit_name"])
+        circuit_year_data["season_year"] = circuit_year_data["season_year"].astype(int)
+        available_years = sorted(circuit_year_data["season_year"].unique().tolist())
+
+        if available_years:
+            selected_year = st.selectbox(
+                "Select Season",
+                available_years,
+                index=len(available_years) - 1,
+                key="circuit_gallery_year"
+            )
+            circuit_year_data = circuit_year_data[
+                circuit_year_data["season_year"] == selected_year
+            ]
+
+            circuit_summary = circuit_year_data.groupby(
+                ["season_year", "circuit_name"], as_index=False
+            ).agg(
+                total_points=("points", "sum"),
+                average_position=("position", "mean"),
+                total_entries=("position", "count"),
+                average_speed=("average_speed_kmh", "mean")
+            ).sort_values(["season_year", "circuit_name"])
+
+            st.subheader(f"Circuit Performance Overview — {selected_year}")
+            m1, m2, m3 = st.columns(3)
+            m1.metric("Selected Season", str(selected_year))
+            m2.metric("Circuits", f"{circuit_year_data['circuit_name'].nunique():,}")
+            m3.metric("Race Records", f"{len(circuit_year_data):,}")
+
+            st.subheader(f"Circuit Gallery — {selected_year} Season")
+            season_circuits = circuit_summary[
+                circuit_summary["season_year"] == selected_year
+            ]
+            with st.expander(
+                f"🏁 {selected_year} Season • {len(season_circuits)} circuits",
+                expanded=True
+            ):
+                for offset in range(0, len(season_circuits), 2):
+                    pair = season_circuits.iloc[offset:offset + 2]
+                    cols = st.columns(2)
+                    for col, (_, circuit_row) in zip(cols, pair.iterrows()):
+                        circuit_name = str(circuit_row["circuit_name"])
+                        photo_url, layout_url = get_circuit_images(circuit_name)
+                        with col:
+                            st.markdown(f"#### {circuit_name}")
+                            image_cols = st.columns(2)
+                            with image_cols[0]:
+                                st.caption("Circuit photo")
+                                if photo_url:
+                                    try:
+                                        st.image(photo_url, **STRETCH, caption="Wikimedia Commons / Wikipedia")
+                                    except Exception:
+                                        st.info("Photo link could not be loaded.")
+                                else:
+                                    st.info("Photo not found automatically. Use the direct image search below.")
+                                    st.markdown(f"[Find real circuit photos on Wikimedia Commons](https://commons.wikimedia.org/w/index.php?search={requests.utils.quote(circuit_name + ' circuit')}&title=Special:MediaSearch&type=image)")
+                            with image_cols[1]:
+                                st.caption("Track layout")
+                                if layout_url:
+                                    try:
+                                        st.image(layout_url, **STRETCH, caption="Wikipedia / Wikimedia Commons")
+                                    except Exception:
+                                        st.info("Track map link could not be loaded.")
+                                else:
+                                    st.info("Track map not found automatically. Use the direct layout search below.")
+                                    st.markdown(f"[Find the real track layout on Wikimedia Commons](https://commons.wikimedia.org/w/index.php?search={requests.utils.quote(circuit_name + ' circuit map layout')}&title=Special:MediaSearch&type=image)")
+                            x1, x2, x3 = st.columns(3)
+                            x1.metric("Entries", fmt(circuit_row["total_entries"]))
+                            x2.metric("Avg Position", f"{circuit_row['average_position']:.2f}" if pd.notna(circuit_row["average_position"]) else "N/A")
+                            x3.metric("Points", fmt(circuit_row["total_points"]))
+                            st.divider()
+
+            st.subheader("Circuit Performance Comparison")
+            chart_data = circuit_summary.copy()
+            chart_data["Season-Circuit"] = chart_data["season_year"].astype(str) + " · " + chart_data["circuit_name"]
+            standard_chart(px.bar(chart_data.sort_values("total_entries"), x="total_entries", y="Season-Circuit",
+                                  color="average_position", orientation="h", hover_data=["total_points", "average_speed"],
+                                  title="Entries by Circuit and Season", color_continuous_scale="Turbo"), height=max(430, 28 * len(chart_data)))
+            st.subheader("🧊 3D Circuit Map — Entries × Speed × Position")
+            allc = valid_df.dropna(subset=["circuit_name", "season_year"]).copy()
+            allc["season_year"] = allc["season_year"].astype(int)
+            agg3 = allc.groupby("circuit_name", as_index=False).agg(
+                entries=("position", "count"), avg_pos=("position", "mean"),
+                avg_speed=("average_speed_kmh", lambda x: x[x > 0].mean()),
+                points=("points", "sum")).dropna(subset=["avg_speed"])
+            if not agg3.empty:
+                f3 = px.scatter_3d(agg3, x="entries", y="avg_speed", z="avg_pos", color="avg_pos",
+                                   size=agg3["points"].clip(lower=1), hover_name="circuit_name", size_max=34,
+                                   color_continuous_scale="Turbo",
+                                   labels={"entries": "Entries", "avg_speed": "Avg speed (km/h)", "avg_pos": "Avg position"})
+                f3.update_layout(scene=dict(zaxis=dict(autorange="reversed")))
+                standard_chart(f3, height=600)
+            sp = allc.pivot_table(index="circuit_name", columns="season_year", values="average_speed_kmh",
+                                  aggfunc=lambda x: x[x > 0].mean())
+            if sp.shape[0] >= 2 and sp.shape[1] >= 2:
+                st.subheader("🏔️ 3D Speed Surface — Circuit × Season")
+                sf = go.Figure(go.Surface(z=sp.values, x=[int(c) for c in sp.columns], y=list(sp.index),
+                                          colorscale="Turbo", colorbar=dict(title="km/h")))
+                sf.update_layout(scene=dict(xaxis_title="Season", yaxis_title="Circuit", zaxis_title="Avg speed (km/h)"),
+                                 title="Average race speed by circuit and season")
+                standard_chart(sf, height=620)
+            anim = allc.groupby(["season_year", "circuit_name"], as_index=False).agg(
+                avg_pos=("position", "mean"), entries=("position", "count"),
+                avg_speed=("average_speed_kmh", lambda x: x[x > 0].mean())).dropna(subset=["avg_speed"])
+            if anim["season_year"].nunique() > 1:
+                st.subheader("🎞️ Animated Circuits by Season")
+                af = px.scatter(anim.sort_values("season_year"), x="avg_speed", y="avg_pos", size="entries",
+                                color="circuit_name", hover_name="circuit_name", animation_frame="season_year",
+                                animation_group="circuit_name", size_max=42,
+                                range_x=[anim["avg_speed"].min() * .97, anim["avg_speed"].max() * 1.03],
+                                range_y=[anim["avg_pos"].max() * 1.05, max(anim["avg_pos"].min() * .9, 0)],
+                                labels={"avg_speed": "Avg speed (km/h)", "avg_pos": "Avg position"})
+                af.update_layout(showlegend=False)
+                standard_chart(af, height=560)
+            st.subheader("Circuit Performance Data")
+            show_table(circuit_summary)
+            add_download_csv(circuit_summary, "motogp_circuit_performance_2020_2026.csv")
+        else:
+            st.warning("No circuit records were found for the selected dataset.")
+    else:
+        st.warning("Circuit or season fields are unavailable in the Hive results.")
+
+# =========================================================
+# 07 TREND ANALYSIS
+# =========================================================
+elif page == "07. Trend Analysis":
+    page_header("Historical Trend Analysis", "How total championship points moved from season to season.", "Insights & Prediction", ["Trends"])
+    if {"season_year", "total_points"}.issubset(season_df.columns):
+        trend = season_df.sort_values("season_year").copy()
+        trend["points_change"] = trend["total_points"].diff()
+        trend["points_change_pct"] = trend["total_points"].pct_change() * 100
+        st.subheader("Championship Points Trend")
+        standard_chart(px.line(trend, x="season_year", y="total_points", markers=True))
+        st.subheader("Area Chart — Season Points")
+        standard_chart(px.area(trend, x="season_year", y="total_points"))
+        st.subheader("Waterfall — Change in Season Points")
+        waterfall = trend.dropna(subset=["points_change"])
+        if not waterfall.empty:
+            measures = ["relative"] * len(waterfall)
+            fig = go.Figure(go.Waterfall(
+                x=waterfall["season_year"].astype(str),
+                y=waterfall["points_change"],
+                measure=measures,
+                text=waterfall["points_change"].round(0),
+                connector={"line": {"color": "gray"}}
+            ))
+            standard_chart(fig)
+        show_table(trend)
+        add_download_csv(trend, "motogp_season_trends.csv")
+    else:
+        st.warning("Season trend fields are unavailable.")
+
+# =========================================================
+# 08 RACE PREDICTION
+# =========================================================
+elif page == "08. Race Prediction":
+    page_header("Top-10 Race Prediction",
+                "The model estimates each rider's probability of finishing in the Top 10 from historical form. It is an estimate, not a guarantee.",
+                "Insights & Prediction", ["Decision-tree model", "Single rider + full grid"])
+    if model is None:
+        st.error(f"Model file not found: {MODEL_PATH}")
+    else:
+        riders = sorted(valid_df["rider_name"].dropna().unique())
+        constructors = sorted(valid_df["constructor_name"].dropna().unique())
+        teams = sorted(valid_df["team_name"].dropna().unique())
+        circuits = sorted(valid_df["circuit_name"].dropna().unique())
+        latest_season = int(valid_df["season_year"].max())
+        sort_cols = [c for c in ["session_date", "event_id"] if c in valid_df.columns]
+
+        def latest_value(rider, column):
+            rows = valid_df[valid_df["rider_name"] == rider].sort_values(sort_cols)[column].dropna()
+            return rows.iloc[-1] if len(rows) else None
+
+        def default_index(options, value):
+            return options.index(value) if value in options else 0
+
+        def build_features(rider, session_type, season, constructor, team, circuit, race_date):
+            hist = valid_df[(valid_df["rider_name"] == rider) & (valid_df["session_type"] == session_type)
+                            & (valid_df["session_date"] < pd.Timestamp(race_date))]
+            n = len(hist)
+            return {
+                "previous_position_mean": hist["position"].mean() if n else 0,
+                "previous_points_mean": hist["points"].mean() if n else 0,
+                "previous_top10_rate": hist["position"].le(10).mean() if n else 0,
+                "previous_events_count": n,
+                "has_previous_history": int(n > 0),
+                "season_year": season, "session_type": session_type, "rider_name": rider,
+                "constructor_name": constructor, "team_name": team, "circuit_name": circuit,
+            }
+
+        tab_one, tab_grid = st.tabs(["🎯  Single Rider", "🏁  Full Grid"])
+
+        with tab_one:
+            x1, x2 = st.columns(2)
+            with x1:
+                rider = st.selectbox("Rider", riders)
+                session_type = st.selectbox("Session Type", ["RAC", "SPR"])
+                prediction_season = st.selectbox("Prediction Season", list(range(2026, 2031)))
+            with x2:
+                constructor = st.selectbox("Constructor", constructors, key=f"pred_con_{rider}",
+                                           index=default_index(constructors, latest_value(rider, "constructor_name")))
+                team = st.selectbox("Team", teams, key=f"pred_team_{rider}",
+                                    index=default_index(teams, latest_value(rider, "team_name")))
+                circuit = st.selectbox("Circuit", circuits)
+            st.caption("Constructor and team default to the rider's most recent line-up; change them to test a 'what-if' move.")
+            race_date = st.date_input("Expected Race Date", value=pd.Timestamp.today().date())
+            if st.button("Predict Top-10 Outcome", type="primary", key="predict_single"):
+                feats = build_features(rider, session_type, prediction_season, constructor, team, circuit, race_date)
+                input_data = pd.DataFrame([feats])
+                try:
+                    probability = float(model.predict_proba(input_data)[0][1])
+                    prediction = int(model.predict(input_data)[0])
+                except Exception as error:
+                    st.error("Prediction could not be generated. Check that the model input features match the trained model.")
+                    st.exception(error)
+                else:
+                    st.divider()
+                    verdict, css = ("Top-10 finish likely", "yes") if prediction == 1 else ("Outside the Top-10", "no")
+                    st.markdown(
+                        f'<div class="mg-result {css}"><div class="mg-kicker">Model verdict</div>'
+                        f'<div class="mg-result-main">{verdict}</div>'
+                        f'<div class="mg-sub">{html.escape(rider)} · {html.escape(circuit)} · {session_type} {prediction_season}</div></div>',
+                        unsafe_allow_html=True)
+                    m1, m2, m3 = st.columns(3)
+                    m1.metric("Top-10 Probability", f"{probability * 100:.1f}%")
+                    m2.metric("Previous Events", fmt(feats["previous_events_count"]))
+                    m3.metric("Historical Top-10 Rate", f"{feats['previous_top10_rate'] * 100:.1f}%")
+                    if feats["previous_events_count"] == 0:
+                        st.warning("This rider has no earlier results for this session type before the chosen date, so the estimate relies on team/circuit effects only.")
+                    gauge = go.Figure(go.Indicator(
+                        mode="gauge+number", value=probability * 100, number={"suffix": "%"},
+                        title={"text": "Estimated Top-10 Probability"},
+                        gauge={"axis": {"range": [0, 100]}, "bar": {"color": "#ffffff", "thickness": .22},
+                               "steps": [{"range": [0, 40], "color": "#7a1a2b"},
+                                         {"range": [40, 60], "color": "#a8731f"},
+                                         {"range": [60, 100], "color": "#1f7a5a"}],
+                               "threshold": {"line": {"color": "#fff", "width": 3}, "value": 50}}))
+                    standard_chart(gauge, height=330)
+                    st.caption("Probability is a model estimate, not a guarantee or betting advice.")
+
+        with tab_grid:
+            st.markdown(f"Rank **every rider seen in {latest_season}** by Top-10 probability, using each rider's latest team and constructor.")
+            g1, g2, g3, g4 = st.columns(4)
+            grid_circuit = g1.selectbox("Circuit", circuits, key="grid_circuit")
+            grid_session = g2.selectbox("Session", ["RAC", "SPR"], key="grid_session")
+            grid_season = g3.selectbox("Season", list(range(2026, 2031)), key="grid_season")
+            grid_date = g4.date_input("Race date", value=pd.Timestamp.today().date(), key="grid_date")
+            if st.button("Predict full grid", type="primary", key="predict_grid"):
+                grid_riders = sorted(valid_df.loc[valid_df["season_year"] == latest_season, "rider_name"].dropna().unique())
+                rows = []
+                for r in grid_riders:
+                    con, tm = latest_value(r, "constructor_name"), latest_value(r, "team_name")
+                    if con is None or tm is None:
+                        continue
+                    rows.append(build_features(r, grid_session, grid_season, con, tm, grid_circuit, grid_date))
+                if not rows:
+                    st.info("No riders available to predict.")
+                else:
+                    grid_in = pd.DataFrame(rows)
+                    try:
+                        grid_in["Top-10 probability (%)"] = (model.predict_proba(grid_in)[:, 1] * 100).round(1)
+                    except Exception as error:
+                        st.error("Grid prediction failed. Check that the model input features match the trained model.")
+                        st.exception(error)
+                    else:
+                        out = grid_in[["rider_name", "team_name", "constructor_name", "previous_events_count",
+                                       "previous_top10_rate", "Top-10 probability (%)"]].rename(columns={
+                            "rider_name": "Rider", "team_name": "Team", "constructor_name": "Constructor",
+                            "previous_events_count": "Past events", "previous_top10_rate": "Past Top-10 rate"})
+                        out["Past Top-10 rate"] = (out["Past Top-10 rate"] * 100).round(1)
+                        out = out.sort_values("Top-10 probability (%)", ascending=False).reset_index(drop=True)
+                        out.insert(0, "Rank", out.index + 1)
+                        fig = px.bar(out.sort_values("Top-10 probability (%)"), x="Top-10 probability (%)", y="Rider",
+                                     orientation="h", color="Top-10 probability (%)", range_color=[0, 100],
+                                     color_continuous_scale=["#7a1a2b", "#e32645", "#ffb347", "#2ecc8f"],
+                                     text="Top-10 probability (%)", hover_data=["Team", "Constructor"],
+                                     title=f"{grid_circuit} · {grid_session} {grid_season}")
+                        fig.update_traces(texttemplate="%{text:.1f}%", textposition="outside", cliponaxis=False)
+                        fig.add_vline(x=50, line_dash="dash", line_color="rgba(255,255,255,.5)")
+                        fig.update_xaxes(range=[0, 108])
+                        fig.update_layout(coloraxis_showscale=False)
+                        standard_chart(fig, height=max(380, 30 * len(out) + 120))
+                        show_table(out)
+                        add_download_csv(out, "motogp_grid_prediction.csv", "Download grid prediction")
+                        st.caption("Probability is a model estimate, not a guarantee or betting advice.")
+
+# =========================================================
+# 09 MACHINE LEARNING
+# =========================================================
+elif page == "09. Machine Learning":
+    page_header("Machine Learning", "How the Top-10 predictor was built, what it looks at, and which signals matter most.",
+                "Insights & Prediction", ["Target: top_10", "CRISP-DM"])
+    c1, c2, c3 = st.columns(3)
+    c1.metric("Target variable", "top_10")
+    c2.metric("Algorithms compared", "4")
+    c3.metric("Deployed model", type(model).__name__ if model is not None else "Not loaded")
+    st.caption("Algorithms compared: Logistic Regression, Decision Tree, Random Forest and XGBoost.")
+
+    def feature_names_for(m, n):
+        """Readable names from the pipeline's preprocessor, if it exposes them."""
+        try:
+            if hasattr(m, "named_steps"):
+                pre = list(m.named_steps.values())[0]
+                if hasattr(pre, "get_feature_names_out"):
+                    names = [str(x).split("__", 1)[-1] for x in pre.get_feature_names_out()]
+                    if len(names) == n:
+                        return names
+        except Exception:
+            pass
+        return None
+
+    if model is not None:
+        estimator = list(model.named_steps.values())[-1] if hasattr(model, "named_steps") else model
+        if hasattr(estimator, "feature_importances_"):
+            importances = np.asarray(estimator.feature_importances_)
+            names = feature_names_for(model, len(importances))
+            if names is None:
+                raw_names = getattr(estimator, "feature_names_in_", None)
+                names = list(raw_names) if raw_names is not None and len(raw_names) == len(importances) \
+                    else [f"Feature {i + 1}" for i in range(len(importances))]
+            fi = pd.DataFrame({"Feature": names, "Importance": importances})
+            source_cols = ["session_type", "rider_name", "constructor_name", "team_name", "circuit_name"]
+            fi["Input"] = fi["Feature"].apply(
+                lambda f: next((c for c in source_cols if str(f).startswith(c + "_")), f))
+            left, right = st.columns(2)
+            with left:
+                st.subheader("Importance by input")
+                grouped = fi.groupby("Input", as_index=False)["Importance"].sum().sort_values("Importance")
+                standard_chart(px.bar(grouped, x="Importance", y="Input", orientation="h",
+                                      color="Importance", color_continuous_scale=["#2a1822", "#e32645", "#ffd23f"]), height=420)
+            with right:
+                st.subheader("Top individual features")
+                top_fi = fi.sort_values("Importance", ascending=False).head(15).sort_values("Importance")
+                standard_chart(px.bar(top_fi, x="Importance", y="Feature", orientation="h",
+                                      color="Importance", color_continuous_scale=["#2a1822", "#e32645", "#ffd23f"]), height=420)
+            with st.expander("Full feature-importance table"):
+                show_table(fi.sort_values("Importance", ascending=False)[["Feature", "Input", "Importance"]])
+        else:
+            st.info("The loaded estimator does not expose native feature_importances_.")
+        with st.expander("Model file"):
+            st.code(str(MODEL_PATH))
+    else:
+        st.warning("Model file is not available.")
+
+    st.subheader("Model development workflow")
+    phases = [
+        ("1 · Business Understanding", "Define the MotoGP race-outcome prediction problem."),
+        ("2 · Data Understanding", "Explore MotoGP records from 2020–2026."),
+        ("3 · Data Preparation", "Clean data and engineer historical rider features."),
+        ("4 · Modelling", "Train Logistic Regression, Decision Tree, Random Forest and XGBoost."),
+        ("5 · Evaluation", "Accuracy, Precision, Recall, F1-score and ROC-AUC."),
+        ("6 · Deployment", "Present analytics and predictions through Streamlit."),
+    ]
+    st.markdown('<div class="mg-steps">' + "".join(
+        f'<div class="mg-step"><b>{html.escape(t)}</b><span>{html.escape(d)}</span></div>' for t, d in phases) + '</div>',
+        unsafe_allow_html=True)
+
+# =========================================================
+# 10 MODEL EVALUATION
+# =========================================================
+elif page == "10. Model Evaluation":
+    page_header("Model Evaluation", "Validation comparison of four classifiers and the separate 2026 hold-out test for the deployed model.", "Insights & Prediction", ["Top-10 classification", "Validation vs test"])
+
+    # Previously recorded validation metrics from the project's model evaluation.
+    # Keep the split label visible so validation scores are not confused with test scores.
+    validation_metrics = pd.DataFrame([
+        {"Model": "Logistic Regression", "Accuracy": 0.665829, "Precision": 0.726562, "Recall": 0.634091, "F1-score": 0.677184, "ROC-AUC": 0.768654},
+        {"Model": "Decision Tree", "Accuracy": 0.727387, "Precision": 0.750562, "Recall": 0.759091, "F1-score": 0.754802, "ROC-AUC": 0.752330},
+        {"Model": "Random Forest", "Accuracy": 0.706030, "Precision": 0.757500, "Recall": 0.688636, "F1-score": 0.721429, "ROC-AUC": 0.748793},
+        {"Model": "XGBoost", "Accuracy": 0.712312, "Precision": 0.763092, "Recall": 0.695455, "F1-score": 0.727705, "ROC-AUC": 0.749103},
+    ])
+    test_metrics = pd.DataFrame([{
+        "Metric": "Accuracy", "Score": 0.6791
+    }, {
+        "Metric": "Precision", "Score": 0.7006
+    }, {
+        "Metric": "Recall", "Score": 0.7294
+    }, {
+        "Metric": "F1-score", "Score": 0.7147
+    }, {
+        "Metric": "ROC-AUC", "Score": 0.7166
+    }])
+
+    st.subheader("📊 Validation Performance — Model Comparison")
+    st.caption("Recorded validation results. Scores are shown as percentages; higher is better.")
+    metric_long = validation_metrics.melt(
+        id_vars="Model", var_name="Evaluation Metric", value_name="Score"
+    )
+    metric_long["Score (%)"] = metric_long["Score"] * 100
+    fig = px.bar(
+        metric_long, x="Evaluation Metric", y="Score (%)", color="Model",
+        barmode="group", text=metric_long["Score (%)"].round(1),
+        title="Validation Metrics by Algorithm",
+        hover_data={"Score (%)": ":.2f", "Score": False}
+    )
+    fig.update_traces(textposition="outside", cliponaxis=False)
+    fig.update_yaxes(range=[0, 100], ticksuffix="%")
+    standard_chart(fig, height=480)
+
+    st.subheader("🏆 2026 Hold-out Test — Decision Tree")
+    st.caption("Test results for the 2026 test split; kept separate from the validation comparison above.")
+    m1, m2, m3, m4, m5 = st.columns(5)
+    for col, (_, row) in zip([m1, m2, m3, m4, m5], test_metrics.iterrows()):
+        col.metric(row["Metric"], f"{row['Score'] * 100:.2f}%")
+    test_plot = test_metrics.copy()
+    test_plot["Score (%)"] = test_plot["Score"] * 100
+    test_fig = px.bar(
+        test_plot.sort_values("Score (%)"), x="Score (%)", y="Metric",
+        orientation="h", text=test_plot.sort_values("Score (%)")["Score (%)"].round(2),
+        title="Decision Tree — 2026 Test Metrics"
+    )
+    test_fig.update_traces(texttemplate="%{text:.2f}%", textposition="outside", cliponaxis=False)
+    test_fig.update_xaxes(range=[0, 100], ticksuffix="%")
+    standard_chart(test_fig, height=390)
+
+    st.subheader("Detailed Validation Results")
+    validation_display = validation_metrics.copy()
+    for metric in ["Accuracy", "Precision", "Recall", "F1-score", "ROC-AUC"]:
+        validation_display[metric] = (validation_display[metric] * 100).round(2)
+    show_table(validation_display)
+    add_download_csv(validation_metrics, "motogp_validation_model_metrics.csv")
+
+    st.info(
+        "Interpretation: Decision Tree achieved the highest validation accuracy and F1-score "
+        "among the four compared models in this recorded run. On the separate 2026 test split, "
+        "its accuracy was 67.91% and F1-score was 71.47%. These metrics describe model performance; "
+        "they do not guarantee actual race outcomes."
+    )
+
+    st.subheader("Confusion Matrix and ROC Curve")
+    prediction_file_candidates = [
+        PROJECT_ROOT / "machine_learning" / "model_results" / "test_predictions.csv",
+        PROJECT_ROOT / "machine_learning" / "modeling_results" / "test_predictions.csv",
+        PROJECT_ROOT / "api_data" / "modeling_results" / "test_predictions.csv",
+        PROJECT_ROOT / "machine_learning" / "test_predictions.csv",
+    ]
+    prediction_file = next((p for p in prediction_file_candidates if p.exists()), None)
+    if prediction_file:
+        pred = pd.read_csv(prediction_file)
+        target_col = next((c for c in ["actual", "y_true", "top_10", "actual_top_10"] if c in pred.columns), None)
+        predicted_col = next((c for c in ["predicted", "y_pred", "prediction", "predicted_top_10"] if c in pred.columns), None)
+        probability_col = next((c for c in ["probability", "probability_top10", "top_10_probability", "y_score"] if c in pred.columns), None)
+        if target_col and predicted_col:
+            from sklearn.metrics import confusion_matrix
+            cm = confusion_matrix(pred[target_col], pred[predicted_col], labels=[0, 1])
+            fig = px.imshow(cm, text_auto=True, x=["Predicted Not Top-10", "Predicted Top-10"],
+                            y=["Actual Not Top-10", "Actual Top-10"],
+                            color_continuous_scale="Reds", title="Confusion Matrix")
+            standard_chart(fig)
+        else:
+            st.warning("Prediction file found, but actual/predicted column names were not recognized.")
+        if target_col and probability_col:
+            from sklearn.metrics import roc_curve, auc
+            fpr, tpr, _ = roc_curve(pred[target_col], pred[probability_col])
+            roc_auc = auc(fpr, tpr)
+            roc_df = pd.DataFrame({"False Positive Rate": fpr, "True Positive Rate": tpr})
+            fig = px.line(roc_df, x="False Positive Rate", y="True Positive Rate",
+                          title=f"ROC Curve (AUC = {roc_auc:.3f})")
+            fig.add_shape(type="line", x0=0, y0=0, x1=1, y1=1,
+                          line=dict(dash="dash", color="gray"))
+            standard_chart(fig)
+        else:
+            st.caption("ROC curve needs a probability/score column in the prediction file.")
+    else:
+        st.caption(
+            "A confusion matrix and ROC curve are not shown because a test_predictions.csv "
+            "file with actual labels, predicted labels and prediction probabilities was not found. "
+            "The charts above use the recorded evaluation metrics instead."
+        )
+
+# =========================================================
+# 11 LATEST RESULTS (2026)
+# =========================================================
+elif page == "11. Latest Results (2026)":
+    page_header("Latest Results — 2026", "Completed Sprint and Grand Prix classifications loaded from Hive.", "Insights & Prediction", ["2026 season"])
+    st.info(
+        "This dataset is separate from the historical 2020–2026 table. "
+        "Points are not included in this API extract."
+    )
+
+    if valid_latest_df.empty:
+        st.warning("No completed Sprint or Race records are available in Hive.")
+    else:
+        event_count = valid_latest_df["event_id"].nunique()
+        rider_count = valid_latest_df["rider_name"].nunique()
+        race_count = int((valid_latest_df["session_type"] == "RAC").sum())
+        sprint_count = int((valid_latest_df["session_type"] == "SPR").sum())
+
+        a, b, c, d = st.columns(4)
+        a.metric("Classification Records", fmt(len(valid_latest_df)))
+        b.metric("Events", fmt(event_count))
+        c.metric("Race Entries", fmt(race_count))
+        d.metric("Sprint Entries", fmt(sprint_count))
+
+        f1, f2, f3 = st.columns(3)
+        years = sorted(valid_latest_df["season_year"].dropna().astype(int).unique())
+        with f1:
+            year = st.selectbox("Season", ["All"] + years, key="latest_year")
+        with f2:
+            session_type = st.selectbox(
+                "Session", ["All", "RAC", "SPR"], key="latest_session_type"
+            )
+        with f3:
+            events = sorted(valid_latest_df["event_name"].dropna().unique())
+            event = st.selectbox("Grand Prix", ["All"] + events, key="latest_event")
+
+        latest_filtered = valid_latest_df.copy()
+        if year != "All":
+            latest_filtered = latest_filtered[latest_filtered["season_year"] == year]
+        if session_type != "All":
+            latest_filtered = latest_filtered[
+                latest_filtered["session_type"] == session_type
+            ]
+        if event != "All":
+            latest_filtered = latest_filtered[latest_filtered["event_name"] == event]
+
+        st.subheader("Latest Classification")
+        if "session_date" in latest_filtered.columns:
+            latest_filtered = latest_filtered.sort_values(
+                ["session_date", "session_type", "position"], na_position="last"
+            )
+        columns = [
+            "season_year", "event_name", "country", "circuit_name",
+            "session_type", "rider_name", "rider_number", "team_name",
+            "constructor_name", "position", "total_laps", "gap_to_first", "status"
+        ]
+        show_table(latest_filtered, columns)
+        add_download_csv(
+            latest_filtered, "motogp_latest_results_2026.csv",
+            "Download Latest Results CSV"
+        )
+
+        st.subheader("Rider Performance — Latest Results")
+        if {"rider_name", "wins", "podiums", "top_10_finishes"}.issubset(latest_rider_df.columns):
+            top = latest_rider_df.groupby("rider_name", as_index=False).agg(
+                wins=("wins", "sum"),
+                podiums=("podiums", "sum"),
+                top_10_finishes=("top_10_finishes", "sum")
+            ).sort_values(["wins", "podiums"], ascending=False).head(10)
+            standard_chart(px.bar(
+                top.sort_values(["wins", "podiums"]),
+                x="wins", y="rider_name", orientation="h",
+                color="podiums", hover_data=["top_10_finishes"],
+                title="Top Riders by Wins"
+            ))
+
+        with st.expander("View all Latest Results KPI views"):
+            st.markdown("**Rider KPI**")
+            show_table(latest_rider_df)
+            st.markdown("**Team KPI**")
+            show_table(latest_team_df)
+            st.markdown("**Constructor KPI**")
+            show_table(latest_constructor_df)
+            st.markdown("**Event KPI**")
+            show_table(latest_event_df)
+            st.markdown("**Session KPI**")
+            show_table(latest_session_df)
+
+
+# =========================================================
+# FOOTER
+# =========================================================
+st.divider()
+st.caption(
+    "MotoGP Predictive Analytics | Race Analytics | "
+    "Python | Streamlit | Plotly | Scikit-learn | CRISP-DM"
+)

@@ -1,0 +1,114 @@
+
+name: motogp-fyp-new
+
+services:
+  namenode:
+    image: apache/hadoop:3.5.0
+    hostname: namenode
+    command: ["hdfs", "namenode"]
+    ports:
+      - "9870:9870"
+      - "8020:8020"
+    volumes:
+      - motogp_new_namenode:/opt/hadoop/data/dfs/name
+      - ./hive/conf/core-site.xml:/opt/hadoop/etc/hadoop/core-site.xml:ro
+      - ./hive/conf/hdfs-site.xml:/opt/hadoop/etc/hadoop/hdfs-site.xml:ro
+    networks:
+      - motogp_new_network
+    restart: unless-stopped
+
+  datanode:
+    image: apache/hadoop:3.5.0
+    hostname: datanode
+    command: ["hdfs", "datanode"]
+    depends_on:
+      - namenode
+    ports:
+      - "9864:9864"
+    volumes:
+      - motogp_new_datanode:/opt/hadoop/data/dfs/data
+      - ./hive/conf/core-site.xml:/opt/hadoop/etc/hadoop/core-site.xml:ro
+      - ./hive/conf/hdfs-site.xml:/opt/hadoop/etc/hadoop/hdfs-site.xml:ro
+    networks:
+      - motogp_new_network
+    restart: unless-stopped
+
+  metastore-db:
+    image: postgres:16
+    hostname: metastore-db
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    volumes:
+      - motogp_new_metastore_db:/var/lib/postgresql/data
+    networks:
+      - motogp_new_network
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  metastore:
+    image: apache/hive:4.2.1
+    hostname: metastore
+    depends_on:
+      metastore-db:
+        condition: service_healthy
+      namenode:
+        condition: service_started
+    env_file:
+      - .env
+    environment:
+      SERVICE_NAME: metastore
+      DB_DRIVER: postgres
+      IS_RESUME: "false"
+      HADOOP_CONF_DIR: /opt/hadoop/etc/hadoop
+    volumes:
+      - ./hive/conf/core-site.xml:/opt/hadoop/etc/hadoop/core-site.xml:ro
+      - ./hive/conf/hdfs-site.xml:/opt/hadoop/etc/hadoop/hdfs-site.xml:ro
+      - ./hive/conf/core-site.xml.template:/opt/hive/conf/core-site.xml.template:ro
+      - ./hive/conf/hive-site.xml.template:/opt/hive/conf/hive-site.xml.template:ro
+      - ./hive/jars:/tmp/ext-jars:ro
+    ports:
+      - "9083:9083"
+    networks:
+      - motogp_new_network
+    restart: unless-stopped
+
+  hiveserver2:
+    image: apache/hive:4.2.1
+    entrypoint: ["sh", "-c", "rm -f /opt/hive/conf/hiveserver2.pid && exec /entrypoint.sh"]
+    hostname: hiveserver2
+    depends_on:
+      - metastore
+    env_file:
+      - .env
+    environment:
+      SERVICE_NAME: hiveserver2
+      DB_DRIVER: postgres
+      IS_RESUME: "true"
+      HADOOP_CONF_DIR: /opt/hadoop/etc/hadoop
+    volumes:
+      - ./hive/conf/core-site.xml:/opt/hadoop/etc/hadoop/core-site.xml:ro
+      - ./hive/conf/hdfs-site.xml:/opt/hadoop/etc/hadoop/hdfs-site.xml:ro
+      - ./hive/conf/core-site.xml.template:/opt/hive/conf/core-site.xml.template:ro
+      - ./hive/conf/hive-site.xml.template:/opt/hive/conf/hive-site.xml.template:ro
+      - ./hive/jars:/tmp/ext-jars:ro
+    ports:
+      - "10000:10000"
+      - "10002:10002"
+    networks:
+      - motogp_new_network
+    restart: unless-stopped
+
+volumes:
+  motogp_new_namenode:
+  motogp_new_datanode:
+  motogp_new_metastore_db:
+
+networks:
+  motogp_new_network:
+    driver: bridge

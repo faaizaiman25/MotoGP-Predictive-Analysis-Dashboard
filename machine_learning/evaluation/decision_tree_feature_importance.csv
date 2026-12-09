@@ -1,0 +1,134 @@
+feature,importance
+numeric__previous_top10_rate,0.40953346165040055
+numeric__previous_position_mean,0.14939808825284248
+categorical__constructor_name_Ducati,0.13705624955410722
+numeric__previous_events_count,0.07358677852608726
+numeric__previous_points_mean,0.035914158530141196
+categorical__rider_name_Fabio Quartararo,0.01712064123450061
+categorical__team_name_Red Bull KTM Factory Racing,0.015598017068990734
+categorical__team_name_CASTROL Honda LCR,0.012117365812904488
+categorical__rider_name_Enea Bastianini,0.011662293265084795
+categorical__constructor_name_Aprilia,0.009572807546118615
+categorical__team_name_Monster Energy Yamaha MotoGP Team,0.008689971042454928
+categorical__team_name_Repsol Honda Team,0.008543531581665873
+categorical__team_name_Red Bull KTM Tech3,0.008047802710901305
+categorical__team_name_Trackhouse MotoGP Team,0.0068354548880605855
+categorical__circuit_name_Circuito de Jerez - Ángel Nieto,0.006492054531690461
+categorical__rider_name_Jack Miller,0.006017036990233587
+categorical__rider_name_Francesco Bagnaia,0.005532910991562116
+categorical__circuit_name_Red Bull Ring - Spielberg,0.005278255519855044
+categorical__rider_name_Raul Fernandez,0.004880796748496333
+categorical__rider_name_Aleix Espargaro,0.004650420910326385
+categorical__circuit_name_Buddh International Circuit,0.0046299453983859274
+categorical__team_name_Mooney VR46 Racing Team,0.004480235931793294
+categorical__circuit_name_CREDITAS Autodrom Brno,0.004274639421404972
+categorical__team_name_Pertamina Enduro VR46 Racing Team,0.004113794641481306
+categorical__team_name_Aprilia Racing,0.003886904978106576
+categorical__team_name_Honda HRC Castrol,0.003707323493528097
+categorical__rider_name_Brad Binder,0.0036964507939723436
+categorical__team_name_Prima Pramac Racing,0.0032063262674987434
+categorical__circuit_name_Sachsenring,0.0025376801430598965
+categorical__team_name_Pertamina Enduro VR46 MotoGP Team,0.0025019628883590737
+categorical__circuit_name_Lusail International Circuit,0.0024882346641281763
+categorical__circuit_name_Pertamina Mandalika Circuit,0.0023931613906725416
+categorical__circuit_name_MotorLand Aragón,0.002325661502052706
+numeric__season_year,0.0022918424238889514
+categorical__rider_name_Fermin Aldeguer,0.0021696570585628934
+categorical__constructor_name_Yamaha,0.0020374821608237868
+categorical__circuit_name_Circuit Ricardo Tormo,0.0020265222197015506
+categorical__circuit_name_Autódromo Internacional do Algarve,0.00195901940560506
+categorical__circuit_name_Balaton Park Circuit,0.0018859255534272345
+categorical__circuit_name_Termas de Río Hondo,0.0014940265577834742
+categorical__rider_name_Marco Bezzecchi,0.0014421472474960588
+categorical__circuit_name_Le Mans,0.0013815490447214845
+categorical__circuit_name_Chang International Circuit,0.00103285284754686
+categorical__circuit_name_Silverstone Circuit,0.0009753676458463017
+categorical__circuit_name_Misano World Circuit Marco Simoncelli,0.0005331889637280519
+numeric__has_previous_history,0.0
+categorical__rider_name_Jorge Martin,0.0
+categorical__rider_name_Kazuki Watanabe,0.0
+categorical__rider_name_Johann Zarco,0.0
+categorical__rider_name_Joan Mir,0.0
+categorical__rider_name_Jake Dixon,0.0
+categorical__rider_name_Jonas Folger,0.0
+categorical__rider_name_Alvaro Bautista,0.0
+categorical__rider_name_Danilo Petrucci,0.0
+categorical__rider_name_Daniel Pedrosa,0.0
+categorical__rider_name_Cal Crutchlow,0.0
+categorical__rider_name_Bradley Smith,0.0
+categorical__rider_name_Augusto Fernandez,0.0
+categorical__rider_name_Fabio Di Giannantonio,0.0
+categorical__rider_name_Franco Morbidelli,0.0
+categorical__rider_name_Darryn Binder,0.0
+categorical__rider_name_Garrett Gerloff,0.0
+categorical__rider_name_Andrea Dovizioso,0.0
+categorical__rider_name_Andrea Iannone,0.0
+categorical__session_type_SPR,0.0
+categorical__rider_name_Ai Ogura,0.0
+categorical__rider_name_Alex Marquez,0.0
+categorical__rider_name_Alex Rins,0.0
+categorical__session_type_RAC,0.0
+categorical__team_name_CryptoDATA RNF MotoGP Team,0.0
+categorical__team_name_BK8 Gresini Racing MotoGP,0.0
+categorical__team_name_Avintia Esponsorama,0.0
+categorical__team_name_Aruba.it Racing,0.0
+categorical__team_name_Aprilia Racing Team Gresini,0.0
+categorical__constructor_name_Honda,0.0
+categorical__constructor_name_KTM,0.0
+categorical__constructor_name_Suzuki,0.0
+categorical__rider_name_Tetsuta Nagashima,0.0
+categorical__rider_name_Tito Rabat,0.0
+categorical__rider_name_Valentino Rossi,0.0
+categorical__rider_name_Pol Espargaro,0.0
+categorical__rider_name_Remy Gardner,0.0
+categorical__rider_name_Somkiat Chantra,0.0
+categorical__rider_name_Stefan Bradl,0.0
+categorical__rider_name_Takaaki Nakagami,0.0
+categorical__rider_name_Marc Marquez,0.0
+categorical__rider_name_Miguel Oliveira,0.0
+categorical__rider_name_Michele Pirro,0.0
+categorical__rider_name_Maverick Viñales,0.0
+categorical__rider_name_Lorenzo Savadori,0.0
+categorical__rider_name_Pedro Acosta,0.0
+categorical__rider_name_Nicolo Bulega,0.0
+categorical__rider_name_Mika Kallio,0.0
+categorical__rider_name_Luca Marini,0.0
+categorical__rider_name_Iker Lecuona,0.0
+categorical__team_name_Esponsorama Racing,0.0
+categorical__team_name_Ducati Lenovo Team,0.0
+categorical__team_name_Gresini Racing MotoGP,0.0
+categorical__team_name_HRC Team,0.0
+categorical__team_name_HRC Test Team,0.0
+categorical__team_name_Ducati Team,0.0
+categorical__team_name_Team Honda HRC,0.0
+categorical__team_name_SKY VR46 Esponsorama,0.0
+categorical__team_name_SKY VR46 Avintia,0.0
+categorical__team_name_Red Bull KTM Tech 3,0.0
+categorical__team_name_Red Bull GASGAS Tech3,0.0
+categorical__team_name_Petronas Yamaha SRT,0.0
+categorical__team_name_Pramac Racing,0.0
+categorical__team_name_Prima Pramac Yamaha MotoGP,0.0
+categorical__team_name_Honda HRC,0.0
+categorical__team_name_Honda HRC Test Team,0.0
+categorical__team_name_Hublot Reale Avintia,0.0
+categorical__team_name_Hublot Reale Avintia Racing,0.0
+categorical__team_name_IDEMITSU Honda LCR,0.0
+categorical__team_name_LCR Honda CASTROL,0.0
+categorical__team_name_LCR Honda IDEMITSU,0.0
+categorical__team_name_Monster Energy Yamaha MotoGP,0.0
+categorical__team_name_GASGAS Factory Racing Tech3,0.0
+categorical__team_name_Yamalube RS4GP Racing Team,0.0
+categorical__circuit_name_Circuit Of The Americas,0.0
+categorical__team_name_Tech3 KTM Factory Racing,0.0
+categorical__team_name_Trackhouse Racing,0.0
+categorical__team_name_WithU Yamaha RNF MotoGP Team,0.0
+categorical__team_name_Yamaha Factory Racing,0.0
+categorical__team_name_Yamaha Factory Racing Team,0.0
+categorical__team_name_Team SUZUKI ECSTAR,0.0
+categorical__team_name_Tech 3 KTM Factory Racing,0.0
+categorical__circuit_name_Autodromo Internazionale del Mugello,0.0
+categorical__circuit_name_Circuit de Barcelona-Catalunya,0.0
+categorical__circuit_name_Mobility Resort Motegi,0.0
+categorical__circuit_name_Petronas Sepang International Circuit,0.0
+categorical__circuit_name_Phillip Island,0.0
+categorical__circuit_name_TT Circuit Assen,0.0
