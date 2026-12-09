@@ -18,18 +18,16 @@ from zoneinfo import ZoneInfo
 # PROJECT CONFIGURATION
 # =========================================================
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
-try:
-    _cloud_setting = st.secrets.get("STREAMLIT_CLOUD", os.getenv("STREAMLIT_CLOUD", "false"))
-except Exception:
-    _cloud_setting = os.getenv("STREAMLIT_CLOUD", "false")
-IS_CLOUD = str(_cloud_setting).strip().lower() in {"true", "1", "yes", "on"}
+IS_CLOUD = str(
+    st.secrets.get(
+        "STREAMLIT_CLOUD",
+        os.getenv("STREAMLIT_CLOUD", "false")
+    )
+).lower() == "true"
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-if not IS_CLOUD:
-    from etl.hive_connector import HiveConnector
-else:
-    HiveConnector = None
+from etl.hive_connector import HiveConnector
 
 st.set_page_config(
     page_title="MotoGP Predictive Analytics",
@@ -293,47 +291,23 @@ PAGES = {
 # DATA ACCESS
 # =========================================================
 @st.cache_data(ttl=300, show_spinner=False)
-def load_cloud_csv(candidates):
-    """Load a committed CSV file in the repository for Streamlit Cloud."""
-    for candidate in candidates:
-        path = PROJECT_ROOT / candidate
-        if path.exists():
-            return pd.read_csv(path, low_memory=False)
-    raise FileNotFoundError("No suitable project CSV found. Tried: " + ", ".join(candidates))
-
-@st.cache_data(ttl=300, show_spinner=False)
 def load_hive_view(view_name):
-    if IS_CLOUD:
-        df = load_cloud_csv([
-            "data/processed/motogp_transformed_2020_2026.csv",
-            "data/raw/motogp_historical_2020_2026.csv",
-        ])
-    else:
-        connector = HiveConnector()
-        df = connector.read_sql(f"SELECT * FROM motogp_dw.{view_name}")
+    connector = HiveConnector()
+    df = connector.read_sql(f"SELECT * FROM motogp_dw.{view_name}")
     df.columns = [str(c).split(".")[-1] for c in df.columns]
     return df
 
 @st.cache_data(ttl=300, show_spinner=False)
 def load_hive_results():
-    if IS_CLOUD:
-        df = load_cloud_csv([
-            "data/processed/motogp_transformed_2020_2026.csv",
-            "data/raw/motogp_historical_2020_2026.csv",
-        ])
-    else:
-        connector = HiveConnector()
-        df = connector.get_results()
+    connector = HiveConnector()
+    df = connector.get_results()
     df.columns = [str(c).split(".")[-1] for c in df.columns]
     return df
 
 @st.cache_data(ttl=300, show_spinner=False)
 def load_latest_results():
-    if IS_CLOUD:
-        df = load_cloud_csv(["data/raw/motogp_latest_results_2026.csv"])
-    else:
-        connector = HiveConnector()
-        df = connector.get_latest_results()
+    connector = HiveConnector()
+    df = connector.get_latest_results()
     df.columns = [str(c).split(".")[-1] for c in df.columns]
     return df
 
@@ -348,28 +322,16 @@ def load_latest_view(view_name):
     }
     if view_name not in allowed_views:
         raise ValueError(f"Unsupported Latest Results view: {view_name}")
-    if IS_CLOUD:
-        df = load_cloud_csv(["data/raw/motogp_latest_results_2026.csv"])
-    else:
-        connector = HiveConnector()
-        df = connector.read_sql(f"SELECT * FROM motogp_dw.{view_name}")
+    connector = HiveConnector()
+    df = connector.read_sql(f"SELECT * FROM motogp_dw.{view_name}")
     df.columns = [str(c).split(".")[-1] for c in df.columns]
     return df
 
 @st.cache_data(ttl=30, show_spinner=False)
 def load_live_timing():
     """Load the latest MotoGP Live Timing snapshot from Hive."""
-    if IS_CLOUD:
-        try:
-            df = load_cloud_csv([
-                "data/raw/motogp_live_timing_latest.csv",
-                "data/processed/motogp_live_timing_transformed.csv",
-            ])
-        except FileNotFoundError:
-            return pd.DataFrame()
-    else:
-        connector = HiveConnector()
-        df = connector.get_live_timing()
+    connector = HiveConnector()
+    df = connector.get_live_timing()
 
     if df is None:
         return pd.DataFrame()
@@ -720,51 +682,6 @@ if "position" in valid_df.columns:
 if "season_year" in valid_df.columns:
     valid_df = valid_df[valid_df["season_year"].notna()]
 
-# Build dashboard KPI views from the historical CSV in Cloud mode.
-# This keeps charts functional even when the CSV is row-level data rather than Hive aggregates.
-if IS_CLOUD:
-    def _sum_or_count(frame, col, output):
-        if col in frame.columns:
-            return (output, col, "sum")
-        return (output, "position", "count")
-
-    if "season_year" in valid_df.columns:
-        season_df = valid_df.groupby("season_year", as_index=False).agg(
-            total_points=("points", "sum") if "points" in valid_df else ("position", "count"),
-            total_entries=("position", "count") if "position" in valid_df else ("rider_name", "count")
-        )
-    if "rider_name" in valid_df.columns:
-        rider_agg = {
-            "total_points": ("points", "sum") if "points" in valid_df else ("rider_name", "count"),
-            "total_entries": ("position", "count") if "position" in valid_df else ("rider_name", "count"),
-        }
-        if "position" in valid_df.columns:
-            rider_agg["podium_finishes"] = ("position", lambda x: (x <= 3).sum())
-            rider_agg["average_position"] = ("position", "mean")
-        rider_df = valid_df.groupby("rider_name", as_index=False).agg(**rider_agg)
-    if "constructor_name" not in valid_df.columns and "manufacturer" in valid_df.columns:
-        valid_df["constructor_name"] = valid_df["manufacturer"]
-        raw_df["constructor_name"] = raw_df["manufacturer"]
-    if "constructor_name" in valid_df.columns:
-        constructor_df = valid_df.groupby("constructor_name", as_index=False).agg(
-            total_points=("points", "sum") if "points" in valid_df else ("position", "count"),
-            total_entries=("position", "count") if "position" in valid_df else ("constructor_name", "count")
-        )
-    if "team_name" in valid_df.columns:
-        team_df = valid_df.groupby("team_name", as_index=False).agg(
-            total_points=("points", "sum") if "points" in valid_df else ("position", "count"),
-            total_entries=("position", "count") if "position" in valid_df else ("team_name", "count")
-        )
-    if "circuit_name" in valid_df.columns:
-        circuit_df = valid_df.groupby("circuit_name", as_index=False).agg(
-            total_entries=("position", "count") if "position" in valid_df else ("circuit_name", "count"),
-            total_points=("points", "sum") if "points" in valid_df else ("circuit_name", "count")
-        )
-    if "session_type" in valid_df.columns:
-        session_df = valid_df.groupby("session_type", as_index=False).agg(
-            total_entries=("position", "count") if "position" in valid_df else ("session_type", "count")
-        )
-
 # Normalize numeric fields in Hive aggregate views where available.
 for frame in [season_df, rider_df, constructor_df, team_df, circuit_df, session_df]:
     for col in frame.columns:
@@ -820,7 +737,7 @@ st.sidebar.markdown(
     """,
     unsafe_allow_html=True
 )
-if st.sidebar.button("↻ Refresh Dashboard Data", key="refresh_hive_data", **STRETCH):
+if st.sidebar.button("↻ Refresh Hive Data", key="refresh_hive_data", **STRETCH):
     st.cache_data.clear()
     st.rerun()
 
@@ -830,7 +747,7 @@ if st.sidebar.button("↻ Refresh Dashboard Data", key="refresh_hive_data", **ST
 latest_pages = ["11. Latest Results (2026)"]
 if page in latest_pages:
     try:
-        with st.spinner("Loading Latest Results..."):
+        with st.spinner("Loading Latest Results from Hive..."):
             latest_raw_df = load_latest_results()
             latest_rider_df = load_latest_view("vw_latest_rider_performance")
             latest_team_df = load_latest_view("vw_latest_team_performance")
@@ -852,7 +769,7 @@ if page in latest_pages:
         ].copy() if "session_type" in latest_raw_df.columns else latest_raw_df.copy()
 
     except Exception as error:
-        st.error("Unable to load Latest Results CSV / Hive data.")
+        st.error("Unable to load Latest Results from Hive.")
         st.exception(error)
         st.stop()
 
@@ -898,23 +815,12 @@ if page == "01. Home Dashboard":
                 total_entries=("total_entries", "sum"),
                 podium_finishes=("podium_finishes", "sum")
             )
-        elif {"rider_name", "points", "position"}.issubset(valid_df.columns):
-            bubbles = valid_df.groupby("rider_name", as_index=False).agg(
-                total_points=("points", "sum"),
-                total_entries=("position", "count"),
-                podium_finishes=("position", lambda x: (x <= 3).sum())
-            )
-        else:
-            bubbles = pd.DataFrame()
-        if not bubbles.empty:
             standard_chart(px.scatter(
                 bubbles, x="total_entries", y="total_points", size="podium_finishes",
                 color="podium_finishes", hover_name="rider_name", size_max=42,
                 labels={"total_entries": "Entries", "total_points": "Points",
                         "podium_finishes": "Podiums"}
             ))
-        else:
-            st.info("Rider bubble chart requires rider, points and finishing-position columns.")
         # Featured rider cards with local rider portraits (when available)
         st.divider()
         st.subheader("🏍️ Featured Riders — Championship Leaders")
@@ -962,101 +868,6 @@ if page == "01. Home Dashboard":
             else:
                 st.info("Circuit KPI data is unavailable.")
 
-        # Extra demo-friendly charts built directly from available race rows
-        st.divider()
-        st.subheader("📈 Championship Insights & Race Statistics")
-        insight_left, insight_right = st.columns(2)
-        with insight_left:
-            st.markdown("**Finishing Position Distribution**")
-            if "position" in valid_df.columns:
-                finish_positions = valid_df[valid_df["position"].between(1, 20)].copy()
-                if not finish_positions.empty:
-                    pos_counts = finish_positions.groupby("position", as_index=False).size().rename(columns={"size": "finishes"})
-                    standard_chart(px.bar(pos_counts, x="position", y="finishes",
-                                         labels={"position": "Finishing Position", "finishes": "Number of Results"},
-                                         color="finishes", text="finishes"))
-                else:
-                    st.info("No classified finishing-position data available.")
-            else:
-                st.info("Finishing-position column is not available in this dataset.")
-        with insight_right:
-            st.markdown("**Race & Sprint Entries by Season**")
-            if {"season_year", "session_type"}.issubset(valid_df.columns):
-                session_trend = valid_df.groupby(["season_year", "session_type"], as_index=False).size().rename(columns={"size": "entries"})
-                standard_chart(px.bar(session_trend, x="season_year", y="entries", color="session_type", barmode="group",
-                                     labels={"season_year": "Season", "entries": "Rider Entries", "session_type": "Session"}))
-            else:
-                st.info("Season or session-type data is not available.")
-
-        insight_left2, insight_right2 = st.columns(2)
-        with insight_left2:
-            st.markdown("**Podium Finishes by Season**")
-            if {"season_year", "position"}.issubset(valid_df.columns):
-                podium_trend = valid_df[valid_df["position"] <= 3].groupby("season_year", as_index=False).size().rename(columns={"size": "podiums"})
-                if not podium_trend.empty:
-                    standard_chart(px.line(podium_trend.sort_values("season_year"), x="season_year", y="podiums", markers=True,
-                                          labels={"season_year": "Season", "podiums": "Podium Finishes"}))
-                else:
-                    st.info("No podium records found.")
-            else:
-                st.info("Position/season fields are unavailable.")
-        with insight_right2:
-            st.markdown("**Points vs Average Finishing Position — Top Riders**")
-            if {"rider_name", "points", "position"}.issubset(valid_df.columns):
-                rider_scatter = valid_df.groupby("rider_name", as_index=False).agg(points_total=("points", "sum"), avg_position=("position", "mean"), starts=("position", "count"))
-                rider_scatter = rider_scatter[rider_scatter["starts"] >= 3].nlargest(25, "points_total")
-                if not rider_scatter.empty:
-                    standard_chart(px.scatter(rider_scatter, x="avg_position", y="points_total", size="starts", color="points_total",
-                                             hover_name="rider_name", labels={"avg_position": "Average Finish (lower is better)", "points_total": "Total Points", "starts": "Starts"}))
-                else:
-                    st.info("Not enough rider result history for this chart.")
-            else:
-                st.info("Rider, points or position fields are unavailable.")
-
-        # Big Data project: dataset coverage, session composition and data quality
-        st.divider()
-        st.subheader("🗄️ Big Data Dataset Intelligence")
-        st.caption("Dataset scale, season coverage, session mix and data completeness — calculated from the loaded results dataset.")
-        big_left, big_right = st.columns(2)
-        with big_left:
-            st.markdown("**Dataset Records by Season**")
-            if "season_year" in raw_df.columns:
-                coverage = raw_df.dropna(subset=["season_year"]).groupby("season_year", as_index=False).size().rename(columns={"size": "records"}).sort_values("season_year")
-                if not coverage.empty:
-                    standard_chart(px.area(coverage, x="season_year", y="records", markers=True, labels={"season_year": "Season", "records": "Dataset Records"}))
-                else:
-                    st.info("Season coverage is unavailable.")
-            else:
-                st.info("Season-year column is unavailable.")
-        with big_right:
-            st.markdown("**Session Composition by Season**")
-            if {"season_year", "session_type"}.issubset(raw_df.columns):
-                composition = raw_df.groupby(["season_year", "session_type"], as_index=False).size().rename(columns={"size": "records"})
-                if not composition.empty:
-                    standard_chart(px.bar(composition, x="season_year", y="records", color="session_type", barmode="stack", labels={"season_year": "Season", "records": "Records", "session_type": "Session Type"}))
-            else:
-                st.info("Season or session type fields are unavailable.")
-
-        quality_left, quality_right = st.columns(2)
-        with quality_left:
-            st.markdown("**Top Circuits by Dataset Records**")
-            if "circuit_name" in raw_df.columns:
-                circuit_volume = raw_df[raw_df["circuit_name"].notna()].groupby("circuit_name", as_index=False).size().rename(columns={"size": "records"}).nlargest(10, "records").sort_values("records")
-                if not circuit_volume.empty:
-                    standard_chart(px.bar(circuit_volume, x="records", y="circuit_name", orientation="h", color="records", labels={"records": "Records", "circuit_name": "Circuit"}))
-                else:
-                    st.info("Circuit records are unavailable.")
-            else:
-                st.info("Circuit-name column is unavailable.")
-        with quality_right:
-            st.markdown("**Data Completeness by Key Field**")
-            key_fields = [c for c in ["season_year", "event_id", "session_type", "rider_name", "position", "points", "circuit_name"] if c in raw_df.columns]
-            if key_fields and len(raw_df):
-                completeness = pd.DataFrame({"field": key_fields, "complete_pct": [round(raw_df[c].notna().mean() * 100, 2) for c in key_fields]})
-                standard_chart(px.bar(completeness.sort_values("complete_pct"), x="complete_pct", y="field", orientation="h", range_x=[0, 100], text="complete_pct", labels={"complete_pct": "Non-missing values (%)", "field": "Data Field"}))
-            else:
-                st.info("No key fields are available for completeness analysis.")
-
     with tab_live:
         # =========================================================
         # LIVE TIMING — HOME DASHBOARD SECTION
@@ -1103,20 +914,20 @@ if page == "01. Home Dashboard":
             try:
                 top_left, top_right = st.columns([4, 1])
                 with top_right:
-                    if st.button("↻ Reload Timing Snapshot", type="primary", **STRETCH):
+                    if st.button("↻ Reload Hive Snapshot", type="primary", **STRETCH):
                         load_live_timing.clear()
                         st.rerun()
 
                 try:
-                    with st.spinner("Retrieving latest timing snapshot..."):
+                    with st.spinner("Retrieving latest timing snapshot from Hive..."):
                         live_df = load_live_timing()
                 except Exception as error:
-                    st.error("Unable to retrieve Live Timing data.")
+                    st.error("Unable to retrieve Live Timing from Hive.")
                     st.exception(error)
                     live_df = pd.DataFrame()
 
                 if live_df is None or live_df.empty:
-                    st.warning("No Live Timing CSV snapshot is available in the repository.")
+                    st.warning("No Live Timing snapshot is currently available in Hive.")
                     st.info("Run scripts/collect_live_timing.py, transform the snapshot, and load it into motogp_dw.motogp_live_timing_typed.")
                 else:
                     live_df = live_df.copy()
