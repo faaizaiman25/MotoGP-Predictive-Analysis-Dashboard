@@ -329,13 +329,24 @@ def load_latest_view(view_name):
 
 @st.cache_data(ttl=30, show_spinner=False)
 def load_live_timing():
-    """Load the latest MotoGP Live Timing snapshot from Hive."""
-    connector = HiveConnector()
-    df = connector.get_live_timing()
-
-    if df is None:
+    """Load the latest MotoGP timing snapshot from Hive locally or committed CSV in Cloud."""
+    if IS_CLOUD:
+        candidates = [
+            PROJECT_ROOT / "data" / "raw" / "motogp_live_timing_latest.csv",
+            PROJECT_ROOT / "data" / "processed" / "motogp_live_timing_transformed.csv",
+        ]
+        for path in candidates:
+            if path.exists():
+                df = pd.read_csv(path, low_memory=False)
+                df.columns = [str(c).split(".")[-1] for c in df.columns]
+                return df
         return pd.DataFrame()
 
+    connector = HiveConnector()
+    df = connector.get_live_timing()
+    if df is None:
+        return pd.DataFrame()
+    df.columns = [str(c).split(".")[-1] for c in df.columns]
     return df
 
 @st.cache_resource
@@ -874,7 +885,7 @@ if page == "01. Home Dashboard":
         # =========================================================
 
         st.header("🏁 MotoGP Live Timing — Race Control Centre")
-        st.caption("Latest timing snapshot stored in Apache Hive • Rider leaderboard • Session intelligence")
+        st.caption(("Latest committed MotoGP timing CSV snapshot • Rider leaderboard • Session intelligence" if IS_CLOUD else "Latest timing snapshot stored in Apache Hive • Rider leaderboard • Session intelligence"))
 
         # Live wall clock: Malaysia Time (UTC+8). This clock is independent of
         # the stored race snapshot and does not imply that timing data is streaming.
@@ -919,16 +930,16 @@ if page == "01. Home Dashboard":
                         st.rerun()
 
                 try:
-                    with st.spinner("Retrieving latest timing snapshot from Hive..."):
+                    with st.spinner("Retrieving latest MotoGP timing snapshot..."):
                         live_df = load_live_timing()
                 except Exception as error:
-                    st.error("Unable to retrieve Live Timing from Hive.")
+                    st.error("Unable to retrieve the Live Timing snapshot.")
                     st.exception(error)
                     live_df = pd.DataFrame()
 
                 if live_df is None or live_df.empty:
-                    st.warning("No Live Timing snapshot is currently available in Hive.")
-                    st.info("Run scripts/collect_live_timing.py, transform the snapshot, and load it into motogp_dw.motogp_live_timing_typed.")
+                    st.warning("No Live Timing snapshot is currently available in the configured data source.")
+                    st.info("Run scripts/collect_live_timing.py and scripts/transform_live_timing.py. For local mode, load the transformed snapshot into Hive; for Streamlit Cloud, commit and push the updated CSV files.")
                 else:
                     live_df = live_df.copy()
                     for col in ["position", "timing_order", "rider_number", "number_of_laps", "last_lap", "status_id"]:
@@ -939,9 +950,13 @@ if page == "01. Home Dashboard":
                     if "on_pit" in live_df.columns:
                         live_df["on_pit"] = live_df["on_pit"].astype(str).str.lower().isin(["true", "1", "yes"])
 
-                    sort_cols = [c for c in ["position", "timing_order"] if c in live_df.columns]
-                    if sort_cols:
-                        live_df = live_df.sort_values(sort_cols, na_position="last").reset_index(drop=True)
+                    # Classified riders first; NC / -1 / missing positions always go last.
+                    if "position" in live_df.columns:
+                        live_df["_position_sort"] = live_df["position"].where(live_df["position"] > 0, np.inf)
+                        sort_cols = ["_position_sort"] + (["timing_order"] if "timing_order" in live_df.columns else [])
+                        live_df = live_df.sort_values(sort_cols, na_position="last").drop(columns=["_position_sort"]).reset_index(drop=True)
+                    elif "timing_order" in live_df.columns:
+                        live_df = live_df.sort_values("timing_order", na_position="last").reset_index(drop=True)
 
                     first = live_df.iloc[0]
                     event_name = str(first.get("event_name", "MotoGP Event"))
