@@ -720,6 +720,51 @@ if "position" in valid_df.columns:
 if "season_year" in valid_df.columns:
     valid_df = valid_df[valid_df["season_year"].notna()]
 
+# Build dashboard KPI views from the historical CSV in Cloud mode.
+# This keeps charts functional even when the CSV is row-level data rather than Hive aggregates.
+if IS_CLOUD:
+    def _sum_or_count(frame, col, output):
+        if col in frame.columns:
+            return (output, col, "sum")
+        return (output, "position", "count")
+
+    if "season_year" in valid_df.columns:
+        season_df = valid_df.groupby("season_year", as_index=False).agg(
+            total_points=("points", "sum") if "points" in valid_df else ("position", "count"),
+            total_entries=("position", "count") if "position" in valid_df else ("rider_name", "count")
+        )
+    if "rider_name" in valid_df.columns:
+        rider_agg = {
+            "total_points": ("points", "sum") if "points" in valid_df else ("rider_name", "count"),
+            "total_entries": ("position", "count") if "position" in valid_df else ("rider_name", "count"),
+        }
+        if "position" in valid_df.columns:
+            rider_agg["podium_finishes"] = ("position", lambda x: (x <= 3).sum())
+            rider_agg["average_position"] = ("position", "mean")
+        rider_df = valid_df.groupby("rider_name", as_index=False).agg(**rider_agg)
+    if "constructor_name" not in valid_df.columns and "manufacturer" in valid_df.columns:
+        valid_df["constructor_name"] = valid_df["manufacturer"]
+        raw_df["constructor_name"] = raw_df["manufacturer"]
+    if "constructor_name" in valid_df.columns:
+        constructor_df = valid_df.groupby("constructor_name", as_index=False).agg(
+            total_points=("points", "sum") if "points" in valid_df else ("position", "count"),
+            total_entries=("position", "count") if "position" in valid_df else ("constructor_name", "count")
+        )
+    if "team_name" in valid_df.columns:
+        team_df = valid_df.groupby("team_name", as_index=False).agg(
+            total_points=("points", "sum") if "points" in valid_df else ("position", "count"),
+            total_entries=("position", "count") if "position" in valid_df else ("team_name", "count")
+        )
+    if "circuit_name" in valid_df.columns:
+        circuit_df = valid_df.groupby("circuit_name", as_index=False).agg(
+            total_entries=("position", "count") if "position" in valid_df else ("circuit_name", "count"),
+            total_points=("points", "sum") if "points" in valid_df else ("circuit_name", "count")
+        )
+    if "session_type" in valid_df.columns:
+        session_df = valid_df.groupby("session_type", as_index=False).agg(
+            total_entries=("position", "count") if "position" in valid_df else ("session_type", "count")
+        )
+
 # Normalize numeric fields in Hive aggregate views where available.
 for frame in [season_df, rider_df, constructor_df, team_df, circuit_df, session_df]:
     for col in frame.columns:
@@ -853,12 +898,23 @@ if page == "01. Home Dashboard":
                 total_entries=("total_entries", "sum"),
                 podium_finishes=("podium_finishes", "sum")
             )
+        elif {"rider_name", "points", "position"}.issubset(valid_df.columns):
+            bubbles = valid_df.groupby("rider_name", as_index=False).agg(
+                total_points=("points", "sum"),
+                total_entries=("position", "count"),
+                podium_finishes=("position", lambda x: (x <= 3).sum())
+            )
+        else:
+            bubbles = pd.DataFrame()
+        if not bubbles.empty:
             standard_chart(px.scatter(
                 bubbles, x="total_entries", y="total_points", size="podium_finishes",
                 color="podium_finishes", hover_name="rider_name", size_max=42,
                 labels={"total_entries": "Entries", "total_points": "Points",
                         "podium_finishes": "Podiums"}
             ))
+        else:
+            st.info("Rider bubble chart requires rider, points and finishing-position columns.")
         # Featured rider cards with local rider portraits (when available)
         st.divider()
         st.subheader("🏍️ Featured Riders — Championship Leaders")
