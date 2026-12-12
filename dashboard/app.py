@@ -17,21 +17,37 @@ from zoneinfo import ZoneInfo
 # PROJECT CONFIGURATION
 # =========================================================
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
-# Default to CSV mode when no mode setting is provided. This is Cloud-safe:
-# Streamlit Community Cloud cannot reach Hive running on a developer's localhost.
-# For local development, set STREAMLIT_CLOUD=false in the environment or Secrets.
-try:
-    _cloud_setting = st.secrets.get("STREAMLIT_CLOUD", os.getenv("STREAMLIT_CLOUD", "true"))
-except Exception:
-    _cloud_setting = os.getenv("STREAMLIT_CLOUD", "true")
-IS_CLOUD = str(_cloud_setting).strip().lower() in {"true", "1", "yes", "on"}
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-if not IS_CLOUD:
-    from etl.hive_connector import HiveConnector
-else:
+# Data-source mode
+#   CSV mode  (IS_CLOUD=True) : committed CSV files in the repo (Streamlit Cloud).
+#   Hive mode (IS_CLOUD=False): local Apache Hive through etl/hive_connector.py.
+# Order: STREAMLIT_CLOUD in Secrets/env wins. Without it, auto-detect:
+# Streamlit Community Cloud runs apps from /mount/src -> CSV; on your own PC
+# (e.g. D:\motogp_bigdata_fyp_new) the Hive connector is used if it imports.
+# If Hive is unreachable at runtime, every loader falls back to the CSV files.
+try:
     HiveConnector = None
+    from etl.hive_connector import HiveConnector
+except Exception as _hive_import_error:
+    HIVE_IMPORT_ERROR = _hive_import_error
+else:
+    HIVE_IMPORT_ERROR = None
+
+_cloud_setting = os.getenv("STREAMLIT_CLOUD")
+try:
+    if "STREAMLIT_CLOUD" in st.secrets:
+        _cloud_setting = st.secrets["STREAMLIT_CLOUD"]
+except Exception:
+    pass  # no secrets.toml on this machine
+
+if _cloud_setting is not None:
+    IS_CLOUD = str(_cloud_setting).strip().lower() in {"true", "1", "yes", "on"}
+else:
+    IS_CLOUD = str(PROJECT_ROOT).replace("\\", "/").startswith("/mount/src") or HiveConnector is None
+if HiveConnector is None:
+    IS_CLOUD = True  # cannot use Hive without the connector
 
 st.set_page_config(
     page_title="MotoGP Predictive Analytics",
@@ -303,41 +319,51 @@ def load_cloud_csv(candidates):
             return pd.read_csv(path, low_memory=False)
     raise FileNotFoundError("No suitable project CSV found. Tried: " + ", ".join(candidates))
 
-@st.cache_data(ttl=300, show_spinner=False)
-def load_hive_view(view_name):
-    if IS_CLOUD:
-        df = load_cloud_csv([
-            "data/processed/motogp_transformed_2020_2026.csv",
-            "data/raw/motogp_historical_2020_2026.csv",
-        ])
-    else:
-        connector = HiveConnector()
-        df = connector.read_sql(f"SELECT * FROM motogp_dw.{view_name}")
+HISTORICAL_CSVS = [
+    "data/processed/motogp_transformed_2020_2026.csv",
+    "data/raw/motogp_historical_2020_2026.csv",
+]
+LATEST_CSVS = ["data/raw/motogp_latest_results_2026.csv"]
+LIVE_TIMING_CSVS = [
+    "data/raw/motogp_live_timing_latest.csv",
+    "data/processed/motogp_live_timing_transformed.csv",
+]
+
+
+def _clean_columns(df):
+    df = df.copy()
     df.columns = [str(c).split(".")[-1] for c in df.columns]
     return df
+
+
+def _hive_then_csv(hive_call, csv_candidates):
+    """Use Hive in local mode; if Hive is down or the query fails, fall back to
+    the committed CSV so the dashboard still shows output."""
+    if not IS_CLOUD:
+        try:
+            df = hive_call(HiveConnector())
+            if df is not None:
+                return _clean_columns(df)
+        except Exception:
+            pass  # Hive server not running / query failed -> use the CSV copy
+    return _clean_columns(load_cloud_csv(csv_candidates))
+
+
+@st.cache_data(ttl=300, show_spinner=False)
+def load_hive_view(view_name):
+    return _hive_then_csv(lambda c: c.read_sql(f"SELECT * FROM motogp_dw.{view_name}"),
+                          HISTORICAL_CSVS)
+
 
 @st.cache_data(ttl=300, show_spinner=False)
 def load_hive_results():
-    if IS_CLOUD:
-        df = load_cloud_csv([
-            "data/processed/motogp_transformed_2020_2026.csv",
-            "data/raw/motogp_historical_2020_2026.csv",
-        ])
-    else:
-        connector = HiveConnector()
-        df = connector.get_results()
-    df.columns = [str(c).split(".")[-1] for c in df.columns]
-    return df
+    return _hive_then_csv(lambda c: c.get_results(), HISTORICAL_CSVS)
+
 
 @st.cache_data(ttl=300, show_spinner=False)
 def load_latest_results():
-    if IS_CLOUD:
-        df = load_cloud_csv(["data/raw/motogp_latest_results_2026.csv"])
-    else:
-        connector = HiveConnector()
-        df = connector.get_latest_results()
-    df.columns = [str(c).split(".")[-1] for c in df.columns]
-    return df
+    return _hive_then_csv(lambda c: c.get_latest_results(), LATEST_CSVS)
+
 
 @st.cache_data(ttl=300, show_spinner=False)
 def load_latest_view(view_name):
@@ -350,33 +376,25 @@ def load_latest_view(view_name):
     }
     if view_name not in allowed_views:
         raise ValueError(f"Unsupported Latest Results view: {view_name}")
-    if IS_CLOUD:
-        df = load_cloud_csv(["data/raw/motogp_latest_results_2026.csv"])
-    else:
-        connector = HiveConnector()
-        df = connector.read_sql(f"SELECT * FROM motogp_dw.{view_name}")
-    df.columns = [str(c).split(".")[-1] for c in df.columns]
-    return df
+    return _hive_then_csv(lambda c: c.read_sql(f"SELECT * FROM motogp_dw.{view_name}"),
+                          LATEST_CSVS)
+
 
 @st.cache_data(ttl=30, show_spinner=False)
 def load_live_timing():
-    """Load the latest MotoGP Live Timing snapshot from Hive."""
-    if IS_CLOUD:
+    """Latest MotoGP Live Timing snapshot: Hive (local) -> CSV fallback -> empty."""
+    if not IS_CLOUD:
         try:
-            df = load_cloud_csv([
-                "data/raw/motogp_live_timing_latest.csv",
-                "data/processed/motogp_live_timing_transformed.csv",
-            ])
-        except FileNotFoundError:
-            return pd.DataFrame()
-    else:
-        connector = HiveConnector()
-        df = connector.get_live_timing()
+            df = HiveConnector().get_live_timing()
+            if df is not None and len(df):
+                return _clean_columns(df), "Apache Hive (motogp_dw.motogp_live_timing_typed)"
+        except Exception:
+            pass
+    try:
+        return _clean_columns(load_cloud_csv(LIVE_TIMING_CSVS)), "CSV snapshot in the project folder"
+    except FileNotFoundError:
+        return pd.DataFrame(), "none"
 
-    if df is None:
-        return pd.DataFrame()
-
-    return df
 
 @st.cache_resource(show_spinner=False)
 def load_model():
@@ -781,15 +799,6 @@ except Exception as error:
     st.exception(error)
     st.stop()
 
-# Load model independently: sklearn/joblib pickle errors must not stop dashboard pages.
-model = None
-model_load_error = None
-if MODEL_PATH.exists():
-    try:
-        model = load_model()
-    except Exception as error:
-        model_load_error = error
-
 # =========================================================
 # DATA PREPARATION
 # =========================================================
@@ -815,7 +824,10 @@ if "season_year" in valid_df.columns:
 
 # Build dashboard KPI views from the historical CSV in Cloud mode.
 # This keeps charts functional even when the CSV is row-level data rather than Hive aggregates.
-if IS_CLOUD:
+# Also used locally when Hive was unreachable and the loaders fell back to CSV
+# (then the "views" are raw rows, not Hive aggregates).
+HIVE_FELL_BACK = (not IS_CLOUD) and len(season_df) == len(raw_df)
+if IS_CLOUD or HIVE_FELL_BACK:
     def _sum_or_count(frame, col, output):
         if col in frame.columns:
             return (output, col, "sum")
@@ -866,6 +878,104 @@ for frame in [season_df, rider_df, constructor_df, team_df, circuit_df, session_
             frame[col] = pd.to_numeric(frame[col], errors="coerce")
 
 # =========================================================
+# PREDICTION MODEL  (loaded independently: an ML error never stops the dashboard)
+# =========================================================
+MODEL_FEATURES_NUM = ["previous_position_mean", "previous_points_mean", "previous_top10_rate",
+                      "previous_events_count", "has_previous_history", "season_year"]
+MODEL_FEATURES_CAT = ["session_type", "rider_name", "constructor_name", "team_name", "circuit_name"]
+
+
+def build_training_table(frame):
+    """Same rider-history features the dashboard sends to the model, computed
+    for every historical row using only that rider's EARLIER results."""
+    need = {"rider_name", "session_type", "session_date", "position", "points", "season_year",
+            "constructor_name", "team_name", "circuit_name"}
+    if not need.issubset(frame.columns):
+        raise ValueError("Missing columns for retraining: " + ", ".join(sorted(need - set(frame.columns))))
+    d = frame.dropna(subset=["rider_name", "session_type", "position", "season_year"]).copy()
+    d = d.sort_values(["rider_name", "session_type", "session_date"])
+    d["points"] = pd.to_numeric(d["points"], errors="coerce").fillna(0)
+    d["top_10"] = (d["position"] <= 10).astype(int)
+    g = d.groupby(["rider_name", "session_type"], sort=False)
+    d["previous_events_count"] = g.cumcount()
+    d["previous_position_mean"] = g["position"].transform(lambda x: x.shift().expanding().mean()).fillna(0)
+    d["previous_points_mean"] = g["points"].transform(lambda x: x.shift().expanding().mean()).fillna(0)
+    d["previous_top10_rate"] = g["top_10"].transform(lambda x: x.shift().expanding().mean()).fillna(0)
+    d["has_previous_history"] = (d["previous_events_count"] > 0).astype(int)
+    for c in MODEL_FEATURES_CAT:
+        d[c] = d[c].astype(str)
+    return d
+
+
+@st.cache_resource(show_spinner="Retraining the Decision Tree model for this environment...")
+def retrain_model(_frame, cache_key):
+    """Fallback when the saved .joblib was made with a different scikit-learn
+    version. Retrains the same kind of model (Decision Tree, same features)."""
+    from sklearn.compose import ColumnTransformer
+    from sklearn.metrics import accuracy_score, f1_score, precision_score, recall_score, roc_auc_score
+    from sklearn.pipeline import Pipeline
+    from sklearn.preprocessing import OneHotEncoder
+    from sklearn.tree import DecisionTreeClassifier
+
+    d = build_training_table(_frame)
+    X, y = d[MODEL_FEATURES_NUM + MODEL_FEATURES_CAT], d["top_10"]
+    test_mask = d["season_year"] == d["season_year"].max()  # newest season = hold-out test
+    if test_mask.all() or not test_mask.any() or y[~test_mask].nunique() < 2:
+        test_mask = pd.Series(False, index=d.index)
+    pipe = Pipeline([
+        ("preprocess", ColumnTransformer(
+            [("cat", OneHotEncoder(handle_unknown="ignore"), MODEL_FEATURES_CAT)],
+            remainder="passthrough")),
+        ("model", DecisionTreeClassifier(max_depth=8, min_samples_leaf=20, random_state=42)),
+    ])
+    metrics = {}
+    if test_mask.any() and y[test_mask].nunique() == 2:
+        pipe.fit(X[~test_mask], y[~test_mask])
+        pred = pipe.predict(X[test_mask])
+        prob = pipe.predict_proba(X[test_mask])[:, 1]
+        yt = y[test_mask]
+        metrics = {"Test season": int(d.loc[test_mask, "season_year"].max()),
+                   "Accuracy": accuracy_score(yt, pred), "Precision": precision_score(yt, pred, zero_division=0),
+                   "Recall": recall_score(yt, pred, zero_division=0), "F1-score": f1_score(yt, pred, zero_division=0),
+                   "ROC-AUC": roc_auc_score(yt, prob)}
+    pipe.fit(X, y)  # final model uses all seasons
+    return pipe, metrics
+
+
+model = None
+model_load_error = None      # why the saved .joblib could not be used
+model_source = "none"        # "saved" | "retrained" | "none"
+retrain_metrics = {}
+retrain_error = None
+if MODEL_PATH.exists():
+    try:
+        model = load_model()
+        model_source = "saved"
+    except Exception as error:
+        model_load_error = error
+if model is None:
+    try:
+        model, retrain_metrics = retrain_model(valid_df, (len(valid_df), str(valid_df.get("session_date", pd.Series(dtype=str)).max())))
+        model_source = "retrained"
+    except Exception as error:
+        retrain_error = error
+        model = None
+
+
+def model_status_notice():
+    """Explain on the ML pages which model is in use."""
+    if model_source == "retrained":
+        reason = (f"The saved file could not be loaded here ({type(model_load_error).__name__}: {model_load_error}). "
+                  if model_load_error is not None else "No saved model file was found. ")
+        st.info(
+            "Using a Decision Tree retrained automatically on this dashboard's data (same input features). "
+            + reason +
+            "This usually means the scikit-learn version here differs from the one used to train best_model.joblib. "
+            "To use the original file, pin that scikit-learn version in requirements.txt (see note on the Model Evaluation page)."
+        )
+
+
+# =========================================================
 # GLOBAL FILTERS / SIDEBAR
 # =========================================================
 st.sidebar.markdown(
@@ -902,12 +1012,14 @@ for section, section_pages in PAGES.items():
 
 page = st.session_state["current_dashboard_page"]
 
+DATA_SOURCE_LABEL = "Repository CSV" if IS_CLOUD else ("CSV (Hive unreachable)" if HIVE_FELL_BACK else "Local Apache Hive")
+MODEL_STATUS_LABEL = {"saved": "Ready (saved model)", "retrained": "Ready (auto-retrained)"}.get(model_source, "Not loaded")
 st.sidebar.markdown(
     f"""
     <div class="sidebar-status">
         <b>PROJECT STATUS</b><br>
-        🟢 Data source: {"Repository CSV" if IS_CLOUD else "Local Apache Hive"}<br>
-        🧠 Prediction model: {"Ready" if model is not None else "Not loaded"}<br>
+        🟢 Data source: {DATA_SOURCE_LABEL}<br>
+        🧠 Prediction model: {MODEL_STATUS_LABEL}<br>
         🏁 {len(raw_df):,} historical race records
     </div>
     """,
@@ -1379,21 +1491,25 @@ if page == "01. Home Dashboard":
             try:
                 top_left, top_right = st.columns([4, 1])
                 with top_right:
-                    if st.button("↻ Reload Timing Snapshot", type="primary", key="reload_live_timing", **STRETCH):
+                    if st.button("↻ Refresh Snapshot", type="primary", key="reload_live_timing", **STRETCH):
                         load_live_timing.clear()
                         st.rerun()
 
                 try:
                     with st.spinner("Retrieving latest timing snapshot..."):
-                        live_df = load_live_timing()
+                        live_df, live_source = load_live_timing()
                 except Exception as error:
                     st.error("Unable to retrieve Live Timing data.")
                     st.exception(error)
-                    live_df = pd.DataFrame()
+                    live_df, live_source = pd.DataFrame(), "none"
 
                 if live_df is None or live_df.empty:
-                    st.warning("No Live Timing CSV snapshot is available in the repository.")
-                    st.info("Run scripts/collect_live_timing.py, transform the snapshot, and load it into motogp_dw.motogp_live_timing_typed.")
+                    st.warning("No Live Timing snapshot was found in Hive or in the project CSV files.")
+                    st.info(
+                        "Local: start Hive and load the snapshot into motogp_dw.motogp_live_timing_typed "
+                        "(scripts/collect_live_timing.py + ETL). Streamlit Cloud: commit "
+                        "data/raw/motogp_live_timing_latest.csv to the repository."
+                    )
                 else:
                     live_df = live_df.copy()
                     for col in ["position", "timing_order", "rider_number", "number_of_laps", "last_lap", "status_id"]:
@@ -1454,6 +1570,7 @@ if page == "01. Home Dashboard":
                         unsafe_allow_html=True
                     )
 
+                    st.caption(f"Data source: {live_source}")
                     total_riders = len(live_df)
                     classified = live_df[live_df["position"].fillna(-1) > 0].copy() if "position" in live_df.columns else live_df.copy()
                     unclassified_count = total_riders - len(classified)
@@ -1485,10 +1602,10 @@ if page == "01. Home Dashboard":
                     .lt-podium-top{display:flex;justify-content:space-between;align-items:center;position:relative;z-index:1}
                     .lt-podium-rank{font-size:.70rem;font-weight:950;letter-spacing:1.7px;color:#ff647c}
                     .lt-podium-number{font-size:1.55rem;font-weight:950;color:rgba(255,255,255,.14);font-style:italic}
-                    .lt-podium-main{display:flex;align-items:center;gap:13px;margin-top:15px;position:relative;z-index:1}
-                    .lt-podium-photo{width:88px;height:104px;object-fit:cover;object-position:top center;border-radius:11px;
-                      background:linear-gradient(145deg,#303442,#151720);border:1px solid rgba(255,255,255,.15)}
-                    .lt-podium-placeholder{width:88px;height:104px;border-radius:11px;display:flex;align-items:center;justify-content:center;
+                    .lt-podium-main{display:flex;flex-direction:column;align-items:center;text-align:center;gap:10px;margin-top:12px;position:relative;z-index:1}
+                    .lt-podium-photo{width:100%;max-width:230px;height:210px;object-fit:contain;object-position:bottom center;border-radius:12px;
+                      background:radial-gradient(circle at 50% 35%,rgba(227,38,69,.22),rgba(21,23,32,0) 70%)}
+                    .lt-podium-placeholder{width:100%;max-width:230px;height:210px;border-radius:11px;display:flex;align-items:center;justify-content:center;
                       font-size:2.5rem;background:linear-gradient(145deg,#343846,#171922);border:1px solid rgba(255,255,255,.12)}
                     .lt-podium-name{font-size:1.04rem;line-height:1.18;font-weight:950;color:#fff;text-transform:uppercase}
                     .lt-podium-team{font-size:.75rem;color:#b9c0ce;margin-top:7px;line-height:1.35}
@@ -1502,7 +1619,7 @@ if page == "01. Home Dashboard":
 
                     st.markdown(
                         '<div class="lt-section-kicker">Race snapshot • Live leaderboard</div>'
-                        '<div class="lt-section-title">🏆 Podium Contenders</div>'
+                        '<div class="lt-section-title">🏆 Podium Spotlight</div>'
                         '<div class="lt-section-copy">The three highest classified riders in the latest stored timing snapshot.</div>',
                         unsafe_allow_html=True
                     )
@@ -1711,7 +1828,7 @@ if page == "01. Home Dashboard":
                         st.write(f"**Session:** {session_name}")
                         st.write(f"**Session status:** {session_status}")
                     with note2:
-                        st.info("The MYT clock above updates every second. Race timing is the latest snapshot stored in Hive, not a continuous live stream. “Reload Timing Snapshot” only reloads the stored snapshot; run the MotoGP collector and ETL/Hive load process first to create a newer snapshot.")
+                        st.info("The MYT clock above updates every second. Race timing is the latest stored snapshot (Hive locally, CSV on Streamlit Cloud), not a continuous live stream. “Reload Timing Snapshot” only reloads the stored snapshot; run the MotoGP collector and ETL/Hive load process first to create a newer snapshot.")
                     st.caption("Source: MotoGP timing-gateway/livetiming-lite response collected by the project ETL and stored in motogp_dw.motogp_live_timing_typed.")
             except Exception as error:
                 st.error("Live Timing could not be displayed.")
@@ -2409,12 +2526,15 @@ elif page == "08. Race Prediction":
     page_header("Top-10 Race Prediction",
                 "The model estimates each rider's probability of finishing in the Top 10 from historical form. It is an estimate, not a guarantee.",
                 "Insights & Prediction", ["Decision-tree model", "Single rider + full grid"])
+    model_status_notice()
     if model is None:
         if model_load_error is not None:
-            st.error("Saved prediction model is incompatible with this environment. Analytics and other dashboard pages remain available.")
+            st.error("Saved prediction model is incompatible with this environment, and automatic retraining also failed.")
             st.caption(f"Model loading detail: {type(model_load_error).__name__}: {model_load_error}")
         else:
             st.error(f"Model file not found: {MODEL_PATH}")
+        if retrain_error is not None:
+            st.caption(f"Retraining detail: {type(retrain_error).__name__}: {retrain_error}")
         st.info("All analytics pages (Home, Riders, Teams, Circuits, Latest Results, Live Timing) still work without the model.")
     elif not {"rider_name", "constructor_name", "team_name", "circuit_name", "season_year",
               "session_type", "session_date", "position", "points"}.issubset(valid_df.columns):
@@ -2562,8 +2682,16 @@ elif page == "09. Machine Learning":
     c1, c2, c3 = st.columns(3)
     c1.metric("Target variable", "top_10")
     c2.metric("Algorithms compared", "4")
-    c3.metric("Deployed model", type(model).__name__ if model is not None else "Not loaded")
+    _est = (list(model.named_steps.values())[-1] if hasattr(model, "named_steps") else model) if model is not None else None
+    c3.metric("Deployed model", type(_est).__name__ if _est is not None else "Not loaded")
     st.caption("Algorithms compared: Logistic Regression, Decision Tree, Random Forest and XGBoost.")
+    model_status_notice()
+    if model_source == "retrained" and retrain_metrics:
+        st.subheader(f"Retrained model — hold-out test on season {retrain_metrics['Test season']}")
+        rm = st.columns(5)
+        for col, name in zip(rm, ["Accuracy", "Precision", "Recall", "F1-score", "ROC-AUC"]):
+            col.metric(name, f"{retrain_metrics[name] * 100:.2f}%")
+        st.caption("These scores belong to the auto-retrained model. The Model Evaluation page shows the recorded results of the original model.")
 
     def feature_names_for(m, n):
         """Readable names from the pipeline's preprocessor, if it exposes them."""
@@ -2616,6 +2744,8 @@ elif page == "09. Machine Learning":
         st.warning("Saved model could not be loaded in this environment (often a scikit-learn / xgboost version mismatch). "
                    "The workflow below and all analytics pages remain available.")
         st.caption(f"Model loading detail: {type(model_load_error).__name__}: {model_load_error}")
+        if retrain_error is not None:
+            st.caption(f"Retraining detail: {type(retrain_error).__name__}: {retrain_error}")
     else:
         st.warning(f"Model file is not available: {MODEL_PATH}")
 
@@ -2703,6 +2833,21 @@ elif page == "10. Model Evaluation":
         "its accuracy was 67.91% and F1-score was 71.47%. These metrics describe model performance; "
         "they do not guarantee actual race outcomes."
     )
+
+    with st.expander("Saved model will not load? (scikit-learn version)"):
+        try:
+            import sklearn
+            _sk = sklearn.__version__
+        except Exception:
+            _sk = "not installed"
+        st.markdown(
+            f"scikit-learn in this environment: **{_sk}**. A Decision Tree saved with scikit-learn 1.9 or older "
+            "fails in 1.10+ with `TypeError: __cinit__() takes exactly 4 positional arguments (3 given)`. "
+            "Fix: in requirements.txt pin the version used for training, e.g. `scikit-learn==1.9.0` "
+            "(check with `pip show scikit-learn` in the training environment), or re-run the training notebook "
+            "and save best_model.joblib again with the current version. Until then the dashboard retrains "
+            "a Decision Tree automatically so predictions keep working."
+        )
 
     st.subheader("Confusion Matrix and ROC Curve")
     prediction_file_candidates = [
