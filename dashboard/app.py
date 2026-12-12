@@ -283,6 +283,56 @@ div.stButton > button[kind="primary"], .stDownloadButton > button{border-radius:
   background:linear-gradient(145deg,#1d1e26,#15161c);box-sizing:border-box;overflow:hidden;}
 .team-kpi-label{color:#aeb5c5;font-size:12px;margin-bottom:6px;white-space:nowrap;text-transform:uppercase;letter-spacing:.8px;}
 .team-kpi-value{color:#fff;font-size:clamp(16px,1.8vw,24px);font-weight:850;white-space:nowrap;font-variant-numeric:tabular-nums;}
+/* section titles (global) */
+.lt-section-kicker{color:#ff526d;font-size:.70rem;font-weight:900;letter-spacing:2.4px;text-transform:uppercase;margin:22px 0 6px}
+.lt-section-title{font-family:'Barlow Condensed',sans-serif;font-style:italic;text-transform:uppercase;font-size:1.65rem;font-weight:800;
+  letter-spacing:.4px;color:#f7f7fa;margin:0 0 4px;border-left:5px solid var(--mg-red);padding-left:12px}
+.lt-section-copy{color:#aeb4c2;font-size:.86rem;margin:0 0 14px}
+/* latest results 2026 */
+.lr-hero{position:relative;overflow:hidden;padding:26px 30px;border-radius:20px;margin:4px 0 16px;
+  background:linear-gradient(120deg,#2a0f18 0%,#1a1c26 45%,#151720 100%);border:1px solid rgba(227,38,69,.5);
+  box-shadow:0 18px 40px rgba(0,0,0,.35)}
+.lr-hero:after{content:"";position:absolute;right:-60px;top:-80px;width:300px;height:300px;border-radius:50%;
+  background:radial-gradient(circle,rgba(255,210,63,.18),transparent 70%)}
+.lr-kicker{color:#ffd23f;font-size:.74rem;font-weight:900;letter-spacing:2.4px}
+.lr-title{font-family:'Barlow Condensed',sans-serif;font-style:italic;font-weight:800;text-transform:uppercase;
+  font-size:clamp(1.9rem,3.4vw,2.9rem);color:#fff;line-height:1.05;margin-top:6px}
+.lr-sub{color:#c7c9d3;margin-top:8px;font-size:.95rem}
+.lr-podium{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;align-items:end;padding:10px 4px 0}
+.lr-step{display:flex;flex-direction:column;align-items:center;text-align:center}
+.lr-photo{width:100%;max-width:190px;height:180px;object-fit:contain;object-position:bottom;
+  background:radial-gradient(circle at 50% 40%,rgba(227,38,69,.25),transparent 70%)}
+.lr-initials{display:flex;align-items:center;justify-content:center;font:800 3rem 'Barlow Condensed',sans-serif;color:#e32645;font-style:italic}
+.lr-name{color:#fff;font-weight:900;font-size:1.02rem;margin-top:6px;line-height:1.2}
+.lr-num{color:#ff8798;font-weight:800;font-size:.8rem}
+.lr-team{color:#aeb4c2;font-size:.78rem;margin:3px 0 8px;min-height:1.2em}
+.lr-block{width:100%;border-radius:12px 12px 0 0;display:flex;align-items:flex-start;justify-content:center;padding-top:12px;
+  background:linear-gradient(180deg,#2b2e3b,#14161d);box-shadow:inset 0 1px 0 rgba(255,255,255,.08)}
+.lr-block span{font-family:'Barlow Condensed',sans-serif;font-style:italic;font-weight:800;font-size:2.6rem;color:rgba(255,255,255,.85)}
+.lr-block.p1{background:linear-gradient(180deg,#5a4512,#1d1a12)} .lr-block.p1 span{color:#ffd23f}
+.lr-card{padding:18px 20px;border-radius:16px;border:1px solid var(--mg-line);background:linear-gradient(145deg,#1d1f29,#13141b);
+  color:#e6e8ee;line-height:2;font-size:1rem}
+.lr-card-k{color:#ff8798;font-size:.72rem;font-weight:900;letter-spacing:1.8px}
+.lr-muted{color:#9aa1b2;font-size:.85rem}
+.lr-tiles{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin:18px 0 6px}
+.lr-tile{padding:16px 18px;border-radius:16px;border:1px solid var(--mg-line);border-top:3px solid var(--mg-red);
+  background:linear-gradient(145deg,#1d1f29,#13141b);transition:transform .15s}
+.lr-tile:hover{transform:translateY(-3px)}
+.lr-tile-i{font-size:1.5rem}.lr-tile-k{color:#9aa1b2;font-size:.72rem;font-weight:800;letter-spacing:1px;text-transform:uppercase;margin-top:4px}
+.lr-tile-v{color:#fff;font-family:'Barlow Condensed',sans-serif;font-weight:800;font-size:1.7rem;line-height:1.15;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.lr-tile-s{color:#c7c9d3;font-size:.8rem}
+.lr-wins{display:flex;gap:12px;overflow-x:auto;padding:4px 2px 12px;scroll-snap-type:x mandatory}
+.lr-win{flex:0 0 165px;scroll-snap-align:start;padding:12px;border-radius:14px;border:1px solid var(--mg-line);border-top:4px solid #e32645;
+  background:linear-gradient(160deg,#20232d,#12131a);text-align:center}
+.lr-win img{width:100%;height:120px;object-fit:contain;object-position:bottom}
+.lr-mini-init{height:120px;display:flex;align-items:center;justify-content:center;font:800 2.4rem 'Barlow Condensed',sans-serif;
+  color:#e32645;font-style:italic}
+.lr-win-r{color:#ffd23f;font-weight:900;font-size:.75rem;letter-spacing:1.5px;text-align:left}
+.lr-win-e{color:#9aa1b2;font-size:.72rem;margin-top:6px;min-height:2.2em;line-height:1.1}
+.lr-win-n{color:#fff;font-weight:900;font-size:.92rem;margin-top:3px}
+.lr-win-t{color:#aeb4c2;font-size:.72rem}
+@media(max-width:900px){.lr-tiles{grid-template-columns:repeat(2,1fr)}.lr-photo{height:120px}}
 /* chart guides, friendly alerts, page intros */
 .mg-guide,.mg-intro{margin:-4px 0 20px;padding:12px 16px;border-radius:12px;border:1px solid var(--mg-line);
   background:rgba(255,255,255,.025);color:#c9cdd8;font-size:.88rem;line-height:1.55;display:grid;gap:6px;}
@@ -1059,6 +1109,11 @@ def standard_chart(fig, height=430, guide=None, insight=None):
         margin=dict(l=20, r=20, t=65, b=20),
         legend_title_text=""
     )
+    try:  # keep long rider / team names fully visible on the axes
+        fig.update_xaxes(automargin=True)
+        fig.update_yaxes(automargin=True)
+    except Exception:
+        pass
     st.plotly_chart(fig, **STRETCH, theme=None)
     show_chart_guide(guide, fig, insight)
 
@@ -1580,8 +1635,64 @@ def get_latest_data():
     return data
 
 
+GP_POINTS = {1: 25, 2: 20, 3: 16, 4: 13, 5: 11, 6: 10, 7: 9, 8: 8, 9: 7, 10: 6, 11: 5, 12: 4, 13: 3, 14: 2, 15: 1}
+SPRINT_POINTS = {1: 12, 2: 9, 3: 7, 4: 6, 5: 5, 6: 4, 7: 3, 8: 2, 9: 1}
+
+CHART_GUIDES.update({
+    "lr_standings": ("Each bar is a rider. Bar length = championship points calculated from the official MotoGP points scale (Grand Prix 25-20-16…, Sprint 12-9-7…). Colour = wins.",
+                     "A live-style 2026 championship table built from the classification data (the API extract itself has no points)."),
+    "lr_heatmap": ("Rows = riders (best first), columns = Grand Prix in calendar order. Each cell = finishing position in the main race; green = front, red = back, empty = did not finish / not classified.",
+                   "One picture of the whole 2026 season: you can spot winning streaks, bad weekends and the most consistent riders."),
+    "lr_h2h": ("Each line is one rider. Follow it from left to right through the season; higher on the chart = better finish (P1 at the top).",
+               "A direct head-to-head battle between two riders across every round."),
+    "lr_team_points": ("Each bar is a team. Bar length = calculated championship points of all its riders.",
+                       "The 2026 team championship at a glance."),
+})
+
+
+def latest_points(df):
+    """Official MotoGP scale applied to classified positions (RAC + SPR)."""
+    pos = pd.to_numeric(df["position"], errors="coerce")
+    sprint = df["session_type"].eq("SPR") if "session_type" in df.columns else pd.Series(False, index=df.index)
+    return pd.Series(np.where(sprint, pos.map(SPRINT_POINTS), pos.map(GP_POINTS)), index=df.index).fillna(0)
+
+
+def section_title(kicker, title, copy=""):
+    st.markdown(
+        f'<div class="lt-section-kicker">{html.escape(kicker)}</div>'
+        f'<div class="lt-section-title">{html.escape(title)}</div>'
+        + (f'<div class="lt-section-copy">{html.escape(copy)}</div>' if copy else ""),
+        unsafe_allow_html=True)
+
+
+def podium_steps_html(rows):
+    """Three-step podium: P2 left, P1 centre (tallest), P3 right."""
+    by_pos = {int(r["position"]): r for r in rows}
+    steps = []
+    for pos, height, medal in [(2, 150, "🥈"), (1, 190, "🥇"), (3, 120, "🥉")]:
+        r = by_pos.get(pos)
+        if r is None:
+            steps.append('<div class="lr-step empty"></div>')
+            continue
+        name = html.escape(str(r.get("rider_name", "")))
+        team = html.escape(str(r.get("team_name", "") or ""))
+        brand = team_brand(r.get("team_name", ""), r.get("constructor_name", "")) or ""
+        color = CONSTRUCTOR_COLORS.get(brand, "#e32645")
+        src = image_src(get_rider_image(r.get("rider_name")))
+        photo = (f'<img class="lr-photo" src="{html.escape(src)}" alt="{name}">' if src else
+                 f'<div class="lr-photo lr-initials">{html.escape("".join(w[0] for w in name.split()[:2]).upper())}</div>')
+        num = r.get("rider_number")
+        num_html = f'<span class="lr-num">#{int(num)}</span>' if pd.notna(num) and str(num) not in ("", "nan") else ""
+        steps.append(
+            f'<div class="lr-step">{photo}<div class="lr-name">{medal} {name} {num_html}</div>'
+            f'<div class="lr-team">{team}</div>'
+            f'<div class="lr-block p{pos}" style="height:{height}px;border-top:4px solid {color}">'
+            f'<span>P{pos}</span></div></div>')
+    return '<div class="lr-podium">' + "".join(steps) + "</div>"
+
+
 def render_latest_results(data, key_prefix="latest", compact=False):
-    """Latest Results section, shared by Home Dashboard (tab 3) and page 11."""
+    """Latest Results 2026 — shared by Home Dashboard (tab 2) and page 11."""
     if data["error"] is not None:
         friendly_error(
             "Latest 2026 results are not available",
@@ -1590,121 +1701,210 @@ def render_latest_results(data, key_prefix="latest", compact=False):
             "All historical pages still work.",
             error=data["error"], kind="info")
         return
-
-    valid_latest_df = data["valid"]
+    df = data["valid"].copy()
     views = data["views"]
-    if valid_latest_df.empty:
-        st.warning("No completed Sprint or Race records are available in the Latest Results data.")
+    if df.empty or not {"rider_name", "position"}.issubset(df.columns):
+        friendly_error("No completed 2026 sessions yet",
+                       "The latest-results data has no classified Sprint or Grand Prix results to show.", kind="info")
         return
+    df["position"] = pd.to_numeric(df["position"], errors="coerce")
+    df["calc_points"] = latest_points(df)
+    order_col = "session_date" if "session_date" in df.columns and df["session_date"].notna().any() else None
+    ev_col = "event_name" if "event_name" in df.columns else ("event_id" if "event_id" in df.columns else None)
 
-    def _count(col):
-        return valid_latest_df[col].nunique() if col in valid_latest_df.columns else 0
+    # ---------- HERO: latest Grand Prix ----------
+    recent = df.copy()
+    if order_col:
+        last_date = recent[order_col].max()
+        if ev_col:
+            last_event = recent.loc[recent[order_col] == last_date, ev_col].iloc[0]
+            recent = recent[recent[ev_col] == last_event]
+    main = recent[recent["session_type"] == "RAC"] if "session_type" in recent and (recent["session_type"] == "RAC").any() else recent
+    first = main.sort_values("position").iloc[0]
+    ev_name = str(first.get("event_name", "Latest Grand Prix"))
+    circuit = str(first.get("circuit_name", "") or "")
+    country = str(first.get("country", "") or "")
+    when = pd.to_datetime(first.get(order_col)).strftime("%d %b %Y") if order_col and pd.notna(first.get(order_col)) else ""
+    rounds = df[ev_col].nunique() if ev_col else 0
+    st.markdown(
+        f'<div class="lr-hero"><div class="lr-kicker">2026 SEASON · ROUND {rounds} · LATEST GRAND PRIX</div>'
+        f'<div class="lr-title">{html.escape(ev_name)}</div>'
+        f'<div class="lr-sub">{" · ".join(html.escape(x) for x in [circuit, country, when] if x and x != "nan")}</div></div>',
+        unsafe_allow_html=True)
+    pod = main[main["position"].between(1, 3)].sort_values("position").head(3)
+    if not pod.empty:
+        left, right = st.columns([3, 2])
+        with left:
+            st.markdown(podium_steps_html([r for _, r in pod.iterrows()]), unsafe_allow_html=True)
+        with right:
+            sprint = recent[(recent.get("session_type") == "SPR") & recent["position"].between(1, 3)].sort_values("position") \
+                if "session_type" in recent else pd.DataFrame()
+            gap_col = "gap_to_first" if "gap_to_first" in main.columns else None
+            lines = []
+            for _, r in pod.iterrows():
+                gap = f" · {r[gap_col]}" if gap_col and pd.notna(r.get(gap_col)) and int(r["position"]) > 1 else ""
+                lines.append(f"<b>P{int(r['position'])}</b> {html.escape(str(r['rider_name']))}"
+                             f"<span class='lr-muted'>{html.escape(str(gap))}</span>")
+            sprint_html = ""
+            if not sprint.empty:
+                sprint_html = ('<div class="lr-card-k" style="margin-top:14px">⚡ SPRINT PODIUM</div>' + "".join(
+                    f"<div><b>P{int(r['position'])}</b> {html.escape(str(r['rider_name']))}</div>" for _, r in sprint.iterrows()))
+            st.markdown(
+                '<div class="lr-card"><div class="lr-card-k">🏁 GRAND PRIX RESULT</div>'
+                + "".join(f"<div>{l}</div>" for l in lines) + sprint_html + "</div>", unsafe_allow_html=True)
 
-    race_count = int((valid_latest_df["session_type"] == "RAC").sum()) if "session_type" in valid_latest_df else 0
-    sprint_count = int((valid_latest_df["session_type"] == "SPR").sum()) if "session_type" in valid_latest_df else 0
-    a, b, c, d, e = st.columns(5)
-    a.metric("Classification Records", fmt(len(valid_latest_df)))
-    b.metric("Events", fmt(_count("event_id") or _count("event_name")))
-    c.metric("Riders", fmt(_count("rider_name")))
-    d.metric("Race Entries", fmt(race_count))
-    e.metric("Sprint Entries", fmt(sprint_count))
+    # ---------- SEASON KPI TILES ----------
+    standings = df.groupby("rider_name", as_index=False).agg(
+        points=("calc_points", "sum"), wins=("position", lambda x: int(((x == 1) & df.loc[x.index, "session_type"].eq("RAC")).sum()) if "session_type" in df else int((x == 1).sum())),
+        podiums=("position", lambda x: int((x <= 3).sum())), top10=("position", lambda x: int((x <= 10).sum())),
+        best=("position", "min"), avg=("position", "mean"), starts=("position", "size"))
+    if "team_name" in df.columns:
+        lt = (df.sort_values(order_col) if order_col else df).groupby("rider_name")["team_name"].last()
+        standings["team_name"] = standings["rider_name"].map(lt)
+    standings = standings.sort_values(["points", "wins"], ascending=False).reset_index(drop=True)
+    standings.insert(0, "rank", standings.index + 1)
+    leader = standings.iloc[0]
+    winners = df[(df["position"] == 1) & (df["session_type"] == "RAC")] if "session_type" in df else df[df["position"] == 1]
+    tiles = [("🏆", "Championship leader", str(leader["rider_name"]), f"{fmt(leader['points'])} pts"),
+             ("🏁", "Grand Prix completed", fmt(rounds), f"{fmt(len(winners))} race winners"),
+             ("🎖️", "Different GP winners", fmt(winners["rider_name"].nunique()), "this season"),
+             ("👥", "Riders classified", fmt(df["rider_name"].nunique()),
+              f"{fmt(int((df['session_type'] == 'SPR').sum()) if 'session_type' in df else 0)} sprint results")]
+    st.markdown('<div class="lr-tiles">' + "".join(
+        f'<div class="lr-tile"><div class="lr-tile-i">{i}</div><div class="lr-tile-k">{html.escape(k)}</div>'
+        f'<div class="lr-tile-v">{html.escape(v)}</div><div class="lr-tile-s">{html.escape(s)}</div></div>'
+        for i, k, v, s in tiles) + "</div>", unsafe_allow_html=True)
 
-    # Most recent completed session: podium snapshot
-    if {"position", "rider_name"}.issubset(valid_latest_df.columns):
-        recent = valid_latest_df.copy()
-        if "session_date" in recent.columns and recent["session_date"].notna().any():
-            last_date = recent["session_date"].max()
-            recent = recent[recent["session_date"] == last_date]
-        if "session_type" in recent.columns and (recent["session_type"] == "RAC").any():
-            recent = recent[recent["session_type"] == "RAC"]
-        recent_podium = recent[recent["position"].between(1, 3)].sort_values("position").head(3)
-        if not recent_podium.empty:
-            first_row = recent_podium.iloc[0]
-            title = " · ".join(str(first_row.get(c)) for c in ["event_name", "session_type"]
-                               if c in recent_podium.columns and pd.notna(first_row.get(c)))
-            st.subheader(f"🏆 Latest Podium — {title}" if title else "🏆 Latest Podium")
-            podium_cols = st.columns(3)
-            for col, (_, row) in zip(podium_cols, recent_podium.iterrows()):
-                with col:
-                    with st.container(border=True):
-                        show_rider_photo(row["rider_name"], height=180)
-                        st.markdown(f"**P{int(row['position'])} · {row['rider_name']}**")
-                        st.caption(" · ".join(str(row.get(c)) for c in ["team_name", "constructor_name"]
-                                              if c in recent_podium.columns and pd.notna(row.get(c))))
+    # ---------- WINNERS GALLERY ----------
+    if ev_col and not winners.empty:
+        section_title("Every round", "🏆 2026 Grand Prix Winners", "One card per round, in calendar order.")
+        w = winners.sort_values(order_col) if order_col else winners
+        cards = []
+        for rnd, (_, r) in enumerate(w.iterrows(), start=1):
+            src = image_src(get_rider_image(r["rider_name"]))
+            img = (f'<img src="{html.escape(src)}" alt="">' if src else
+                   f'<div class="lr-mini-init">{html.escape("".join(x[0] for x in str(r["rider_name"]).split()[:2]).upper())}</div>')
+            brand = team_brand(r.get("team_name", ""), r.get("constructor_name", "")) or ""
+            cards.append(f'<div class="lr-win" style="border-top-color:{CONSTRUCTOR_COLORS.get(brand, "#e32645")}">'
+                         f'<div class="lr-win-r">R{rnd}</div>{img}<div class="lr-win-e">{html.escape(str(r.get(ev_col, "")))}</div>'
+                         f'<div class="lr-win-n">{html.escape(str(r["rider_name"]))}</div>'
+                         f'<div class="lr-win-t">{html.escape(str(r.get("team_name", "") or ""))}</div></div>')
+        st.markdown('<div class="lr-wins">' + "".join(cards) + "</div>", unsafe_allow_html=True)
 
+    # ---------- STANDINGS ----------
+    section_title("Championship", "📊 2026 Standings (calculated)",
+                  "Points are calculated from the official MotoGP scale using each classified position; the API extract has no points column.")
+    left, right = st.columns([3, 2])
+    with left:
+        table = standings.head(25).copy()
+        table["avg"] = table["avg"].round(1)
+        cols = ["rank", "rider_name", "team_name", "points", "wins", "podiums", "top10", "best", "avg", "starts"]
+        table = table[[c for c in cols if c in table.columns]]
+        st.dataframe(table, hide_index=True, height=560, **STRETCH, column_config={
+            "rank": st.column_config.NumberColumn("#", width="small"),
+            "rider_name": st.column_config.TextColumn("Rider"),
+            "team_name": st.column_config.TextColumn("Team"),
+            "points": st.column_config.ProgressColumn("Points", format="%d", min_value=0,
+                                                      max_value=float(max(standings["points"].max(), 1))),
+            "wins": st.column_config.NumberColumn("🥇 Wins"), "podiums": st.column_config.NumberColumn("🏆 Podiums"),
+            "top10": st.column_config.NumberColumn("Top 10"), "best": st.column_config.NumberColumn("Best", format="P%d"),
+            "avg": st.column_config.NumberColumn("Avg pos"), "starts": st.column_config.NumberColumn("Starts")})
+    with right:
+        top = standings.head(10).sort_values("points")
+        standard_chart(px.bar(top, x="points", y="rider_name", orientation="h", text="points", color="wins",
+                              color_continuous_scale=[[0, "#3a2030"], [.5, "#e32645"], [1, "#ffd23f"]],
+                              labels={"points": "Points", "rider_name": "Rider", "wins": "Wins"}),
+                       height=560, guide="lr_standings",
+                       insight=insight_text(lambda: f"{leader['rider_name']} leads with {fmt(leader['points'])} points; "
+                                                    f"gap to P2: {fmt(leader['points'] - standings.iloc[1]['points'])} points."))
+
+    # ---------- SEASON HEATMAP ----------
+    if ev_col and "session_type" in df.columns:
+        section_title("Whole season in one view", "🔥 Finishing Position Heatmap — Rider × Grand Prix")
+        races = df[df["session_type"] == "RAC"]
+        ev_order = (races.groupby(ev_col)[order_col].min().sort_values().index.tolist() if order_col
+                    else sorted(races[ev_col].dropna().unique()))
+        riders_order = standings["rider_name"].head(22).tolist()
+        hm = races.pivot_table(index="rider_name", columns=ev_col, values="position", aggfunc="min") \
+            .reindex(index=riders_order, columns=ev_order)
+        if not hm.empty:
+            fig = px.imshow(hm, text_auto=".0f", aspect="auto", color_continuous_scale="RdYlGn_r", zmin=1, zmax=22,
+                            labels={"x": "Grand Prix", "y": "Rider", "color": "Position"})
+            fig.update_xaxes(side="top", tickangle=-35)
+            standard_chart(fig, height=max(460, 26 * len(hm) + 160), guide="lr_heatmap")
+
+    # ---------- TEAMS & MANUFACTURERS ----------
+    left, right = st.columns(2)
+    with left:
+        if "team_name" in df.columns:
+            st.subheader("Team Championship (calculated)")
+            tp = df.groupby("team_name", as_index=False)["calc_points"].sum().sort_values("calc_points")
+            standard_chart(px.bar(tp, x="calc_points", y="team_name", orientation="h", text="calc_points", color="calc_points",
+                                  labels={"calc_points": "Points", "team_name": "Team"}), guide="lr_team_points")
+    with right:
+        con_view = views.get("constructor", pd.DataFrame())
+        if {"constructor_name", "podiums"}.issubset(con_view.columns) and not con_view.empty:
+            st.subheader("Podium Share by Manufacturer")
+            cv = con_view.groupby("constructor_name", as_index=False)["podiums"].sum()
+            standard_chart(px.pie(cv, names="constructor_name", values="podiums", hole=.5), guide="latest_constructor_podiums")
+
+    # ---------- HEAD TO HEAD ----------
+    if ev_col and "session_type" in df.columns and len(standings) >= 2:
+        section_title("Battle", "⚔️ Head-to-Head", "Pick any two riders and compare them round by round.")
+        names = standings["rider_name"].tolist()
+        h1, h2 = st.columns(2)
+        r1 = h1.selectbox("Rider A", names, index=0, key=f"{key_prefix}_h2h_a")
+        r2 = h2.selectbox("Rider B", names, index=1, key=f"{key_prefix}_h2h_b")
+        races = df[(df["session_type"] == "RAC") & df["rider_name"].isin([r1, r2])]
+        if order_col:
+            races = races.sort_values(order_col)
+        if not races.empty:
+            fig = px.line(races, x=ev_col, y="position", color="rider_name", markers=True,
+                          labels={ev_col: "Grand Prix", "position": "Finishing position", "rider_name": "Rider"})
+            fig.update_yaxes(autorange="reversed")
+            sa = standings.set_index("rider_name")
+            ahead = races.pivot_table(index=ev_col, columns="rider_name", values="position", aggfunc="min").dropna()
+            a_wins = int((ahead[r1] < ahead[r2]).sum()) if {r1, r2}.issubset(ahead.columns) else 0
+            b_wins = int((ahead[r2] < ahead[r1]).sum()) if {r1, r2}.issubset(ahead.columns) else 0
+            st.markdown(stat_row_html([(f"{r1} points", fmt(sa.loc[r1, "points"])),
+                                       ("Finished ahead", f"{a_wins} – {b_wins}"),
+                                       (f"{r2} points", fmt(sa.loc[r2, "points"]))]), unsafe_allow_html=True)
+            standard_chart(fig, height=420, guide="lr_h2h")
+
+    # ---------- FULL CLASSIFICATION ----------
+    section_title("Data", "📋 Full Classification", "Filter by Grand Prix and session; download the table as CSV.")
     f1, f2, f3 = st.columns(3)
-    years = sorted(valid_latest_df["season_year"].dropna().astype(int).unique()) if "season_year" in valid_latest_df else []
+    years = sorted(df["season_year"].dropna().astype(int).unique()) if "season_year" in df else []
     with f1:
         year = st.selectbox("Season", ["All"] + years, key=f"{key_prefix}_year")
     with f2:
         session_type = st.selectbox("Session", ["All", "RAC", "SPR"], key=f"{key_prefix}_session_type")
     with f3:
-        events = sorted(valid_latest_df["event_name"].dropna().unique()) if "event_name" in valid_latest_df else []
+        events = sorted(df["event_name"].dropna().unique()) if "event_name" in df else []
         event = st.selectbox("Grand Prix", ["All"] + events, key=f"{key_prefix}_event")
-
-    latest_filtered = valid_latest_df.copy()
+    flt = df.copy()
     if year != "All":
-        latest_filtered = latest_filtered[latest_filtered["season_year"] == year]
-    if session_type != "All" and "session_type" in latest_filtered:
-        latest_filtered = latest_filtered[latest_filtered["session_type"] == session_type]
+        flt = flt[flt["season_year"] == year]
+    if session_type != "All" and "session_type" in flt:
+        flt = flt[flt["session_type"] == session_type]
     if event != "All":
-        latest_filtered = latest_filtered[latest_filtered["event_name"] == event]
-
-    st.subheader("Latest Classification")
-    if "session_date" in latest_filtered.columns:
-        latest_filtered = latest_filtered.sort_values(
-            [c for c in ["session_date", "session_type", "position"] if c in latest_filtered.columns],
-            na_position="last")
-    columns = [
-        "season_year", "event_name", "country", "circuit_name",
-        "session_type", "rider_name", "rider_number", "team_name",
-        "constructor_name", "position", "total_laps", "gap_to_first", "status"
-    ]
-    show_table(latest_filtered, columns)
-    add_download_csv(latest_filtered, "motogp_latest_results_2026.csv", "Download Latest Results CSV")
-
-    rider_view = views.get("rider", pd.DataFrame())
-    st.subheader("Rider Performance — Latest Results")
-    if {"rider_name", "wins", "podiums", "top_10_finishes"}.issubset(rider_view.columns):
-        top = rider_view.groupby("rider_name", as_index=False).agg(
-            wins=("wins", "sum"),
-            podiums=("podiums", "sum"),
-            top_10_finishes=("top_10_finishes", "sum")
-        ).sort_values(["wins", "podiums"], ascending=False).head(10)
-        standard_chart(px.bar(
-            top.sort_values(["wins", "podiums"]),
-            x="wins", y="rider_name", orientation="h",
-            color="podiums", hover_data=["top_10_finishes"],
-            labels={"wins": "Wins", "rider_name": "Rider", "podiums": "Podiums", "top_10_finishes": "Top-10 finishes"},
-            title="Top Riders by Wins"
-        ), guide="latest_rider_wins")
-    else:
-        st.info("Rider KPI data (wins / podiums / top-10) is not available.")
-
-    left, right = st.columns(2)
-    with left:
-        team_view = views.get("team", pd.DataFrame())
-        if {"team_name", "podiums"}.issubset(team_view.columns) and not team_view.empty:
-            st.subheader("Team Podiums — Latest Results")
-            t = team_view.groupby("team_name", as_index=False)["podiums"].sum().sort_values("podiums")
-            standard_chart(px.bar(t, x="podiums", y="team_name", orientation="h", color="podiums",
-                                  labels={"podiums": "Podiums", "team_name": "Team"}), guide="latest_team_podiums")
-    with right:
-        con_view = views.get("constructor", pd.DataFrame())
-        if {"constructor_name", "podiums"}.issubset(con_view.columns) and not con_view.empty:
-            st.subheader("Constructor Podiums — Latest Results")
-            cv = con_view.groupby("constructor_name", as_index=False)["podiums"].sum()
-            standard_chart(px.pie(cv, names="constructor_name", values="podiums", hole=.5), guide="latest_constructor_podiums")
+        flt = flt[flt["event_name"] == event]
+    if order_col:
+        flt = flt.sort_values([c for c in [order_col, "session_type", "position"] if c in flt.columns], na_position="last")
+    columns = ["season_year", "event_name", "country", "circuit_name", "session_type", "position", "rider_name",
+               "rider_number", "team_name", "constructor_name", "calc_points", "total_laps", "gap_to_first", "status"]
+    show_table(flt.rename(columns={}), columns)
+    add_download_csv(flt, "motogp_latest_results_2026.csv", "Download Latest Results CSV")
 
     if compact:
         st.caption("Open page 11. Latest Results (2026) in the sidebar for all KPI tables.")
         return
-
     with st.expander("View all Latest Results KPI views"):
         for label, key in [("Rider KPI", "rider"), ("Team KPI", "team"), ("Constructor KPI", "constructor"),
                            ("Event KPI", "event"), ("Session KPI", "session")]:
             st.markdown(f"**{label}**")
             show_table(views.get(key, pd.DataFrame()))
+
 
 # =========================================================
 # EXTRA BIG-DATA ANALYTICS (Home + Constructor + Trend + Results pages)
@@ -2657,7 +2857,7 @@ if page == "01. Home Dashboard":
     with tab_latest:
         # LATEST RESULTS — HOME DASHBOARD SECTION (same data as page 11)
         st.header("🏆 Latest Results — 2026 Season")
-        st.caption("Completed Sprint and Grand Prix classifications. Points are not included in this API extract.")
+        st.caption("Completed Sprint and Grand Prix classifications. Standings use the official MotoGP points scale applied to each classified position.")
         try:
             latest_data_home = get_latest_data()
             render_latest_results(latest_data_home, key_prefix="home_latest", compact=True)
@@ -3845,8 +4045,8 @@ elif page == "11. Latest Results (2026)":
     page_intro('What are the newest 2026 Sprint and Grand Prix results?',
                'Use the filters to choose a Grand Prix and session; the table and charts update automatically.')
     st.info(
-        "This dataset is separate from the historical 2020–2026 table. "
-        "Points are not included in this API extract."
+        "This dataset is separate from the historical 2020–2026 table. The API extract has no points column, "
+        "so the standings below apply the official MotoGP points scale to every classified position."
     )
     with st.spinner("Loading Latest Results..."):
         latest_data = get_latest_data()
