@@ -510,9 +510,15 @@ def chart_explanation(fig):
     x_title = str(getattr(fig.layout.xaxis.title, "text", "") or "horizontal axis").strip()
     y_title = str(getattr(fig.layout.yaxis.title, "text", "") or "vertical axis").strip()
     scene = getattr(fig.layout, "scene", None)
-    x3 = str(getattr(getattr(scene, "xaxis", None), "title", None).text or "X axis") if scene else ""
-    y3 = str(getattr(getattr(scene, "yaxis", None), "title", None).text or "Y axis") if scene else ""
-    z3 = str(getattr(getattr(scene, "zaxis", None), "title", None).text or "Z axis") if scene else ""
+    def _scene_axis_title(axis_name, fallback):
+        axis = getattr(scene, axis_name, None) if scene else None
+        axis_title = getattr(axis, "title", None)
+        title_text = getattr(axis_title, "text", None)
+        return str(title_text or fallback)
+
+    x3 = _scene_axis_title("xaxis", "X axis")
+    y3 = _scene_axis_title("yaxis", "Y axis")
+    z3 = _scene_axis_title("zaxis", "Z axis")
     trace = fig.data[0] if fig.data else None
     marker = getattr(trace, "marker", None) if trace else None
     has_size = marker is not None and getattr(marker, "size", None) is not None
@@ -534,7 +540,7 @@ def chart_explanation(fig):
                 "Each point represents a rider, team, circuit, or data record. " +
                 (detail.capitalize() + ". " if detail else "") +
                 "Hover over a point for its detailed values.")
-    if "pie" in trace_types or "pie" in trace_types:
+    if "pie" in trace_types:
         return "How to read: each slice represents a category's share of the total. Larger slices mean a larger proportion; hover to see values and percentages."
     if "bar" in trace_types:
         return f"How to read: compare the bar lengths/heights using {x_title} and {y_title}. Longer or taller bars indicate larger values. Hover for exact figures."
