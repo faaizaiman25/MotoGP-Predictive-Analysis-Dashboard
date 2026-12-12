@@ -510,9 +510,15 @@ def chart_explanation(fig):
     x_title = str(getattr(fig.layout.xaxis.title, "text", "") or "horizontal axis").strip()
     y_title = str(getattr(fig.layout.yaxis.title, "text", "") or "vertical axis").strip()
     scene = getattr(fig.layout, "scene", None)
-    x3 = str(getattr(getattr(scene, "xaxis", None), "title", None).text or "X axis") if scene else ""
-    y3 = str(getattr(getattr(scene, "yaxis", None), "title", None).text or "Y axis") if scene else ""
-    z3 = str(getattr(getattr(scene, "zaxis", None), "title", None).text or "Z axis") if scene else ""
+    def _scene_axis_title(axis_name, fallback):
+        axis = getattr(scene, axis_name, None) if scene else None
+        axis_title = getattr(axis, "title", None)
+        title_text = getattr(axis_title, "text", None)
+        return str(title_text or fallback)
+
+    x3 = _scene_axis_title("xaxis", "X axis")
+    y3 = _scene_axis_title("yaxis", "Y axis")
+    z3 = _scene_axis_title("zaxis", "Z axis")
     trace = fig.data[0] if fig.data else None
     marker = getattr(trace, "marker", None) if trace else None
     has_size = marker is not None and getattr(marker, "size", None) is not None
@@ -534,7 +540,7 @@ def chart_explanation(fig):
                 "Each point represents a rider, team, circuit, or data record. " +
                 (detail.capitalize() + ". " if detail else "") +
                 "Hover over a point for its detailed values.")
-    if "pie" in trace_types or "pie" in trace_types:
+    if "pie" in trace_types:
         return "How to read: each slice represents a category's share of the total. Larger slices mean a larger proportion; hover to see values and percentages."
     if "bar" in trace_types:
         return f"How to read: compare the bar lengths/heights using {x_title} and {y_title}. Longer or taller bars indicate larger values. Hover for exact figures."
@@ -746,8 +752,6 @@ def get_circuit_images(circuit_name):
 # LOAD HIVE AND MODEL
 # =========================================================
 
-# Load analytics data separately from the serialized ML model.
-# A sklearn/joblib version mismatch must not take down the entire dashboard.
 try:
     with st.spinner("Loading MotoGP race analytics..."):
         season_df = load_hive_view("vw_season_performance")
@@ -759,12 +763,16 @@ try:
         raw_df = load_hive_results()
 except Exception as error:
     st.error(
-        "Unable to load dashboard data. Streamlit Cloud uses committed CSV files "
-        "(STREAMLIT_CLOUD=true); local mode uses Hive (STREAMLIT_CLOUD=false)."
+        "Unable to load historical dashboard data. "
+        "Streamlit Cloud requires committed CSV files (STREAMLIT_CLOUD=true); "
+        "local mode uses Hive (STREAMLIT_CLOUD=false)."
     )
     st.exception(error)
     st.stop()
 
+# Load the prediction model separately: a pickle/sklearn mismatch must not
+# prevent the historical analytics, Latest Results, or Live Timing pages
+# from rendering. The Race Prediction page reports the actual model issue.
 model = None
 model_load_error = None
 if MODEL_PATH.exists():
@@ -772,14 +780,6 @@ if MODEL_PATH.exists():
         model = load_model()
     except Exception as error:
         model_load_error = error
-        st.warning(
-            "Historical dashboard data loaded, but the saved ML model is incompatible "
-            "with this deployment's scikit-learn/joblib versions. Analytics pages remain "
-            "available; Race Prediction is temporarily unavailable until the model is "
-            "re-exported or retrained for the deployed environment."
-        )
-else:
-    st.info(f"ML model file is not included in this deployment: {MODEL_PATH}. Dashboard analytics are still available.")
 
 # =========================================================
 # DATA PREPARATION
@@ -2203,7 +2203,8 @@ elif page == "08. Race Prediction":
                 "Insights & Prediction", ["Decision-tree model", "Single rider + full grid"])
     if model is None:
         if model_load_error is not None:
-            st.warning("Prediction is disabled because the saved model could not be loaded in this deployment. The rest of the dashboard is available.")
+            st.error("Saved prediction model is incompatible with this Cloud environment. Analytics and other dashboard pages remain available.")
+            st.caption(f"Model loading detail: {type(model_load_error).__name__}: {model_load_error}")
         else:
             st.error(f"Model file not found: {MODEL_PATH}")
     else:
