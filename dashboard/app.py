@@ -503,6 +503,60 @@ def add_download_csv(df, filename, label="Download CSV"):
             mime="text/csv"
         )
 
+def chart_explanation(fig):
+    """Create a plain-English reading guide from the Plotly chart type and axis labels."""
+    trace_types = {getattr(trace, "type", "") for trace in fig.data}
+    title = str(getattr(fig.layout.title, "text", "") or "").strip()
+    x_title = str(getattr(fig.layout.xaxis.title, "text", "") or "horizontal axis").strip()
+    y_title = str(getattr(fig.layout.yaxis.title, "text", "") or "vertical axis").strip()
+    scene = getattr(fig.layout, "scene", None)
+    x3 = str(getattr(getattr(scene, "xaxis", None), "title", None).text or "X axis") if scene else ""
+    y3 = str(getattr(getattr(scene, "yaxis", None), "title", None).text or "Y axis") if scene else ""
+    z3 = str(getattr(getattr(scene, "zaxis", None), "title", None).text or "Z axis") if scene else ""
+    trace = fig.data[0] if fig.data else None
+    marker = getattr(trace, "marker", None) if trace else None
+    has_size = marker is not None and getattr(marker, "size", None) is not None
+    has_color = marker is not None and getattr(marker, "color", None) is not None
+
+    if "scatter3d" in trace_types or "surface" in trace_types:
+        return (f"How to read: X = {x3}; Y = {y3}; Z = {z3}. "
+                "Each point or surface represents a combination of these values. Rotate the chart to compare patterns from different angles.")
+    if "scatter" in trace_types and any("lines" in str(getattr(t, "mode", "")) for t in fig.data):
+        return f"How to read: follow the line across {x_title}. Rising sections indicate an increase in {y_title}; falling sections indicate a decrease. Hover for exact values."
+    if "scatter" in trace_types:
+        extra = []
+        if has_size:
+            extra.append("larger markers represent a higher value for the size metric")
+        if has_color:
+            extra.append("marker colour distinguishes categories or indicates the selected colour metric")
+        detail = "; ".join(extra)
+        return (f"How to read: compare {x_title} (horizontal axis) with {y_title} (vertical axis). "
+                "Each point represents a rider, team, circuit, or data record. " +
+                (detail.capitalize() + ". " if detail else "") +
+                "Hover over a point for its detailed values.")
+    if "pie" in trace_types or "pie" in trace_types:
+        return "How to read: each slice represents a category's share of the total. Larger slices mean a larger proportion; hover to see values and percentages."
+    if "bar" in trace_types:
+        return f"How to read: compare the bar lengths/heights using {x_title} and {y_title}. Longer or taller bars indicate larger values. Hover for exact figures."
+    if "histogram" in trace_types:
+        return "How to read: bars group results into value ranges. Taller bars show ranges that occur more frequently; use this to see the distribution of results."
+    if "box" in trace_types:
+        return "How to read: the box shows the middle 50% of results, the line inside is the median, and whiskers/points show spread and possible unusual results. Compare groups to see consistency."
+    if "heatmap" in trace_types:
+        return "How to read: rows and columns compare actual and predicted categories. Cell values show how many records fall into each combination; darker/brighter cells indicate larger counts."
+    if "scatter" in trace_types:
+        return f"How to read: compare {x_title} with {y_title}; points closer together have more similar values."
+    if "waterfall" in trace_types:
+        return "How to read: each step shows how a change adds to or subtracts from the running total. Positive steps increase the total; negative steps decrease it."
+    if "indicator" in trace_types:
+        return "How to read: the gauge shows the model's estimated score on its displayed scale. Treat it as an estimate, not a guaranteed race result."
+    if "surface" in trace_types:
+        return "How to read: the surface colour and height show how the measured value changes across the two dimensions. Hover and rotate to inspect individual areas."
+    if "treemap" in trace_types:
+        return "How to read: each rectangle represents a category, and its area is proportional to the value being displayed. Larger rectangles represent larger totals."
+    return "How to read: compare the displayed categories and values. Hover over chart elements to see additional details."
+
+
 def standard_chart(fig, height=430):
     fig.update_layout(
         height=height,
@@ -510,6 +564,8 @@ def standard_chart(fig, height=430):
         legend_title_text=""
     )
     st.plotly_chart(fig, **STRETCH, theme=None)
+    st.caption(chart_explanation(fig))
+
 
 
 @st.cache_data(ttl=86400, show_spinner=False)
@@ -2160,6 +2216,13 @@ elif page == "08. Race Prediction":
                 "constructor_name": constructor, "team_name": team, "circuit_name": circuit,
             }
 
+        st.info(
+            "Prediction explanation: the model estimates whether an individual rider will finish in the Top 10. "
+            "It uses that rider's previous results for the selected session type (average finishing position, "
+            "average points, previous Top-10 rate and number of prior events), together with season, team, "
+            "constructor and circuit. Team/constructor are contextual inputs; this is not a standalone team prediction. "
+            "For the Full Grid, the same rider-level estimate is calculated separately for each rider."
+        )
         tab_one, tab_grid = st.tabs(["🎯  Single Rider", "🏁  Full Grid"])
 
         with tab_one:
