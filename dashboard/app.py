@@ -259,6 +259,20 @@ div.stButton > button[kind="primary"], .stDownloadButton > button{border-radius:
 .mg-step b{display:block;color:#fff;font-family:'Barlow Condensed',sans-serif;font-size:1.1rem;letter-spacing:.6px;
   text-transform:uppercase;margin-bottom:5px;}
 .mg-step span{color:#aeb4c2;font-size:.86rem;line-height:1.45;}
+/* chart guides, friendly alerts, page intros */
+.mg-guide,.mg-intro{margin:-4px 0 20px;padding:12px 16px;border-radius:12px;border:1px solid var(--mg-line);
+  background:rgba(255,255,255,.025);color:#c9cdd8;font-size:.88rem;line-height:1.55;display:grid;gap:6px;}
+.mg-intro{margin:0 0 18px;border-left:4px solid var(--mg-red);background:linear-gradient(100deg,rgba(227,38,69,.08),rgba(255,255,255,.02));}
+.mg-guide-tag{display:inline-block;margin-right:8px;padding:1px 8px;border-radius:99px;font-size:.70rem;font-weight:800;
+  letter-spacing:.5px;text-transform:uppercase;background:rgba(76,195,255,.14);color:#9fdcff;}
+.mg-guide-tag.why{background:rgba(255,155,74,.15);color:#ffc89b;}
+.mg-guide-tag.insight{background:rgba(46,204,143,.15);color:#8ff0c6;}
+.mg-alert{padding:16px 18px;border-radius:14px;margin:6px 0 12px;border:1px solid var(--mg-line);border-left:5px solid #ffb347;
+  background:linear-gradient(110deg,rgba(255,179,71,.10),rgba(255,255,255,.02));}
+.mg-alert.error{border-left-color:var(--mg-red);background:linear-gradient(110deg,rgba(227,38,69,.12),rgba(255,255,255,.02));}
+.mg-alert.info{border-left-color:#4cc3ff;background:linear-gradient(110deg,rgba(76,195,255,.10),rgba(255,255,255,.02));}
+.mg-alert-title{font-weight:800;color:#fff;font-size:1rem;margin-bottom:4px;}
+.mg-alert-text{color:#c9cdd8;font-size:.9rem;line-height:1.5;margin-top:3px;}
 @media(max-width:800px){.mg-steps{grid-template-columns:1fr}.mg-hero{padding:20px 18px 24px}.mg-hero-logo{height:48px}}
 """
 st.markdown(f"<style>{THEME_CSS}\n{SIDEBAR_CSS}</style>", unsafe_allow_html=True)
@@ -563,7 +577,7 @@ def chart_explanation(fig):
     if "box" in trace_types:
         return "How to read: the box shows the middle 50% of results, the line inside is the median, and whiskers/points show spread and possible unusual results. Compare groups to see consistency."
     if "heatmap" in trace_types:
-        return "How to read: rows and columns compare actual and predicted categories. Cell values show how many records fall into each combination; darker/brighter cells indicate larger counts."
+        return "How to read: each cell is one row/column combination; its colour (and number) shows the value. Compare colours across a row or down a column to spot patterns."
     if "scatter" in trace_types:
         return f"How to read: compare {x_title} with {y_title}; points closer together have more similar values."
     if "waterfall" in trace_types:
@@ -593,14 +607,200 @@ def embed_html(markup, height):
         pass  # the clock is decorative; never let it stop the Live Timing tab
 
 
-def standard_chart(fig, height=430):
+# =========================================================
+# CHART GUIDES  (plain-language "how to read" + "why it matters" for every chart)
+# =========================================================
+CHART_GUIDES = {
+    # ---- Latest Results
+    "latest_rider_wins": ("Each bar is one rider. Bar length = number of wins in the 2026 latest-results data; colour = podiums (brighter = more podiums).",
+                          "Shows who is dominating the current season at a glance."),
+    "latest_team_podiums": ("Each bar is a team. Longer bar = more podium finishes (top 3) in 2026.",
+                            "Tells us which teams are turning speed into trophies this season."),
+    "latest_constructor_podiums": ("Each slice is a manufacturer (Ducati, KTM, Aprilia…). Bigger slice = bigger share of all 2026 podiums.",
+                                   "A quick test of manufacturer dominance: one huge slice means one bike brand is clearly ahead."),
+    # ---- Home
+    "home_points_season": ("Each bar is one season. Bar height = total championship points scored by all riders that season.",
+                           "Seasons with more races (and Sprint races from 2023) give more points, so taller bars usually mean a bigger calendar, not just better riders."),
+    "home_race_sprint": ("The ring is split into Race (RAC) and Sprint (SPR) entries. Bigger part = more records of that session type.",
+                         "Sprint races were introduced in 2023, so they add a second result every weekend in recent seasons."),
+    "home_rider_bubble": ("Each bubble is a rider. Right = more race starts, higher = more points, bigger and brighter bubble = more podiums.",
+                          "Riders in the top-left score many points from few starts (very efficient); bottom-right riders started a lot but scored little."),
+    "home_top10": ("Each bar is one of the 10 highest-scoring riders 2020–2026. Bar length = total points; colour = podium count.",
+                   "The all-time leaderboard of the dataset: who has been the most successful rider over seven seasons."),
+    "home_constructor": ("Each bar is a manufacturer. Taller bar = more total championship points.",
+                         "Shows which bike brand has been strongest overall — useful context for the prediction model, which uses constructor as an input."),
+    "home_circuit_entries": ("Each bar is a circuit. Longer bar = more rider results recorded there.",
+                             "Circuits that appear every season have more data, so analysis for them is more reliable."),
+    "home_finish_dist": ("Each bar is a finishing position (1 = winner). Bar height = how many results ended in that position.",
+                         "Bars are roughly even because every race has one P1, one P2 and so on; shorter bars at the back show riders who crashed or retired (DNF)."),
+    "home_entries_season": ("For each season, the two bars compare Race and Sprint entries.",
+                            "Sprint bars appear from 2023 onwards — this shows the format change in MotoGP history."),
+    "home_podium_trend": ("The line follows the number of podium finishes (top 3) per season. Higher point = more podiums that season.",
+                          "Podium count grows with the number of races and Sprints, so it also reflects calendar size."),
+    "home_points_vs_pos": ("Each bubble is a top rider. Left = better average finish (P1 is best), higher = more points, bigger = more starts.",
+                           "The best riders sit in the top-left: they finish near the front AND have scored the most points."),
+    "home_records_season": ("The filled line shows how many data records exist for each season.",
+                            "Proves the Big Data side of the project: it shows how much data was collected and processed per season."),
+    "home_session_comp": ("Each bar is a season; the coloured blocks show how many records are Race, Sprint or other session types.",
+                          "Shows the make-up of the dataset that goes into the Hive data warehouse."),
+    "home_top_circuits": ("Each bar is a circuit. Longer bar = more records from that circuit.",
+                          "Shows where most of our data comes from."),
+    "home_completeness": ("Each bar is a key data field. 100% = no missing values in that field.",
+                          "A data-quality check: high completeness means the analysis and the ML model are built on reliable data."),
+    "live_gap": ("Each bar is a rider in the top 10. Bar length = seconds behind the leader (P1). Short green bars are close to the leader; long red bars are far behind.",
+                 "Shows how tight the race is: many short bars = a close battle, one long gap = a runaway leader."),
+    "team_animated": ("Press ▶ Play: the bars race through the seasons. Each bar is a team; longer = more points that season.",
+                      "Shows how the balance of power between teams changed from 2020 to 2026."),
+    "live_team_best": ("Each bar is a team. Bar length = best position of that team's riders in this snapshot (shorter = better, 1 = leading).",
+                       "A quick view of which teams are fighting at the front of this session."),
+    # ---- Rider page
+    "rider_points_trend": ("The line follows the selected rider's points season by season. Going up = better season.",
+                           "Shows whether the rider is improving, peaking or declining over the years."),
+    "rider_wins_podiums": ("For each season, the two bars compare wins (P1) and podiums (top 3).",
+                           "Wins show peak speed; podiums show consistency at the front."),
+    "rider_radar": ("Each corner is one KPI (points, podiums, wins, top-10s, entries). The further the shape reaches out, the stronger the rider in that KPI. Values are scaled 0–100 against the rider's own largest KPI so they fit one chart.",
+                    "A one-look 'player card' of the rider's strengths."),
+    "rider_box": ("The box holds the middle 50% of the rider's finishing positions; the line inside is the typical (median) finish; dots are individual races. Lower = better.",
+                  "A short box near the bottom means a consistent front-runner; a tall box means results go up and down a lot."),
+    "rider_hist": ("Each bar is a range of finishing positions. Taller bar = the rider finished there more often.",
+                   "Shows the rider's most common finishing position."),
+    "rider_speed": ("The line shows the rider's average race speed (km/h) per season.",
+                    "Speed depends on the bike and the circuits on the calendar, so compare it together with points."),
+    "rider_circuits": ("Each bar is a circuit. Longer bar = more points scored by this rider at that circuit.",
+                       "Reveals the rider's favourite tracks — useful when predicting a specific circuit."),
+    "rider_animation": ("Press ▶ Play. The 🏍️ moves race by race; its height is the finishing position (P1 at the top). The dotted grey line is the full path.",
+                        "Tells the rider's career story in motion: you can see good streaks and bad spells."),
+    "rider_3d": ("Three directions: X (left–right) = race number in time order, Y (depth) = season, Z (up–down) = finishing position, with P1 at the TOP. Colour: green = good finish, red = poor finish. Bigger dot = more points.",
+                 "Combines time, season and result in one view: a line that stays high and green means the rider was consistently at the front."),
+    "rider_surface": ("A 3D 'landscape'. X = season, Y = circuit, height = average finishing position (P1 at the top). Green peaks = strong results; red valleys = weak results.",
+                      "Shows where AND when the rider performs best, e.g. a green ridge along one circuit means that track suits the rider every year."),
+    # ---- Team page
+    "team_ranking": ("Each bar is a team. Longer bar = more championship points in the selected season(s).",
+                     "The team championship table in chart form."),
+    "team_trend": ("Each line is one team. Follow a line left to right to see its points per season.",
+                   "Shows rising teams (line going up) and fading teams (line going down)."),
+    "team_treemap": ("Each rectangle is a team. Bigger rectangle = bigger share of total points.",
+                     "A quick look at how points are shared: a few big blocks means a few teams dominate."),
+    "team_bubble": ("Each bubble is a team. Right = more rider entries, higher = more points, bigger = more points.",
+                    "Teams higher than others with a similar number of entries are more efficient at scoring."),
+    # ---- Constructor
+    "constructor_ranking": ("Each bar is a manufacturer. Taller bar = more total points.",
+                            "Which bike brand has been the strongest 2020–2026."),
+    "constructor_pareto": ("Bars = points per manufacturer (biggest first). The line = running total in % (right axis). Where the line passes 80% shows how many brands earn most of the points.",
+                           "The Pareto (80/20) rule: if 2 brands reach 80%, the championship is concentrated in very few manufacturers."),
+    # ---- Race results
+    "results_timeline": ("Each point is a race date; height = total points awarded in the filtered results on that day.",
+                         "Shows the rhythm of the calendar and which race days are included in the filter."),
+    "results_session_pie": ("Ring split by session type in the filtered results.",
+                            "Shows how much of the filtered data is Race vs Sprint."),
+    # ---- Circuit page
+    "circuit_compare": ("Each bar is a circuit in the selected season. Longer bar = more results recorded; colour = average finishing position of the riders there.",
+                        "Compares how much data and what kind of results each circuit produced."),
+    "circuit_3d": ("Each ball is a circuit. X = number of results recorded, Y = average race speed (km/h), Z (up–down) = average finishing position, with lower numbers at the TOP. Bigger ball = more points awarded there.",
+                   "Separates fast circuits (high Y) from slower, twisty ones (low Y). Rotate the chart to look at the speed axis head-on."),
+    "circuit_speed_surface": ("A 3D landscape. X = season, Y = circuit, height and colour = average race speed (km/h). Hot colours/peaks = fast circuits.",
+                              "Shows which tracks are the fastest and whether speeds changed between seasons (new bikes, track changes, weather)."),
+    "circuit_animation": ("Press ▶ Play to move through the seasons. Each bubble is a circuit: right = faster, higher = better average finish, bigger = more results.",
+                          "Shows how circuits move between seasons and which ones appear or disappear from the calendar."),
+    # ---- Trend
+    "trend_line": ("The line shows total championship points per season.",
+                   "The overall growth of the championship (more races and Sprints = more points)."),
+    "trend_area": ("Same data as above; the filled area emphasises the total size of each season.",
+                   "Makes the jump after Sprint races were added (2023) easy to see."),
+    "trend_waterfall": ("Each bar is the CHANGE from the previous season: green/up = more points than the year before, red/down = fewer.",
+                        "Explains WHY the total moved, season by season."),
+    # ---- Prediction
+    "pred_gauge": ("The needle shows the model's estimated chance (0–100%) that this rider finishes in the Top 10. Above 50% = the model says 'likely Top 10'.",
+                   "A probability, not a promise — like a weather forecast for the race."),
+    "pred_grid": ("Each bar is a rider. Bar length = estimated chance of a Top-10 finish. The dashed line is 50%.",
+                  "A predicted 'top-10 ranking' of the whole grid for the chosen circuit and session."),
+    # ---- ML
+    "ml_importance_input": ("Each bar is one input the model uses. Longer bar = the model relies on it more when deciding Top 10 or not.",
+                            "Explains the model: it shows WHAT the prediction is based on (e.g. past results matter more than the circuit)."),
+    "ml_importance_feature": ("The 15 most influential individual features. Names like 'rider_name_X' mean 'is the rider X'.",
+                              "Gives a detailed look inside the decision tree."),
+    # ---- Evaluation
+    "eval_validation": ("For each metric, the four coloured bars compare the four algorithms. Taller = better.",
+                        "This is how the best model was chosen: Decision Tree has the best balance (accuracy and F1)."),
+    "eval_test": ("Each bar is one metric of the final model on 2026 data it had never seen.",
+                  "The honest test: it shows how the model would perform on new races."),
+    "eval_confusion": ("Rows = what really happened, columns = what the model predicted. Top-left and bottom-right are correct predictions; the other two cells are mistakes.",
+                       "Shows what kind of mistakes the model makes (missing a Top-10 vs. a false alarm)."),
+    "eval_roc": ("The curve shows the trade-off between catching real Top-10 finishes (up) and false alarms (right). The closer the curve hugs the top-left corner, the better; the dashed diagonal is random guessing.",
+                 "AUC is the area under the curve: 0.5 = guessing, 1.0 = perfect."),
+}
+
+
+THREE_D_GUIDES = {"rider_3d", "rider_surface", "circuit_3d", "circuit_speed_surface"}
+
+
+def insight_text(builder):
+    """Compute a one-line data insight; never let it break the page."""
+    try:
+        return builder()
+    except Exception:
+        return None
+
+
+def show_chart_guide(guide=None, fig=None, insight=None):
+    """Plain-language explanation under a chart, so any reader (or FYP panel)
+    can understand it without prior knowledge."""
+    how, why = CHART_GUIDES.get(guide, (None, None)) if guide else (None, None)
+    if how is None and fig is not None:
+        how = chart_explanation(fig).replace("How to read: ", "", 1)
+    parts = []
+    if how:
+        parts.append(f'<div><span class="mg-guide-tag">📖 How to read</span>{html.escape(how)}</div>')
+    if why:
+        parts.append(f'<div><span class="mg-guide-tag why">🎯 Why it matters</span>{html.escape(why)}</div>')
+    if insight:
+        parts.append(f'<div><span class="mg-guide-tag insight">💡 Insight from the data</span>{html.escape(insight)}</div>')
+    if parts:
+        st.markdown('<div class="mg-guide">' + "".join(parts) + "</div>", unsafe_allow_html=True)
+    if guide in THREE_D_GUIDES:
+        with st.expander("🧊 First time reading a 3D chart? 4 quick steps"):
+            st.markdown(
+                "1. **Find the three axes.** Left–right, front–back and up–down each show a different measure "
+                "(the labels are written on the chart and in *How to read* above).\n"
+                "2. **Move it.** Drag with the mouse to rotate, scroll to zoom, double-click to reset the view.\n"
+                "3. **Hover any point** to see the exact rider/circuit, season and values.\n"
+                "4. **Look for patterns, not single points:** clusters, ridges and colour changes tell the story. "
+                "A 3D chart lets us see three measures at the same time instead of needing three separate 2D charts."
+            )
+
+
+def friendly_error(title, what_happened, what_to_do=None, error=None, kind="warning"):
+    """User-friendly error card: what happened, what it means, what to do.
+    The raw technical error is kept in a collapsed box for the developer."""
+    icon = {"warning": "⚠️", "error": "🛑", "info": "ℹ️"}.get(kind, "⚠️")
+    body = f'<div class="mg-alert {kind}"><div class="mg-alert-title">{icon} {html.escape(title)}</div>'
+    body += f'<div class="mg-alert-text">{html.escape(what_happened)}</div>'
+    if what_to_do:
+        body += f'<div class="mg-alert-text"><b>What you can do:</b> {html.escape(what_to_do)}</div>'
+    body += "</div>"
+    st.markdown(body, unsafe_allow_html=True)
+    if error is not None:
+        with st.expander("Technical details (for the developer)"):
+            st.code(f"{type(error).__name__}: {error}", language=None)
+
+
+def page_intro(question, how_to_use):
+    """Short 'what does this page answer?' banner for first-time visitors."""
+    st.markdown(
+        f'<div class="mg-intro"><div><span class="mg-guide-tag">❓ This page answers</span>{html.escape(question)}</div>'
+        f'<div><span class="mg-guide-tag why">🧭 How to use</span>{html.escape(how_to_use)}</div></div>',
+        unsafe_allow_html=True)
+
+
+def standard_chart(fig, height=430, guide=None, insight=None):
     fig.update_layout(
         height=height,
         margin=dict(l=20, r=20, t=65, b=20),
         legend_title_text=""
     )
     st.plotly_chart(fig, **STRETCH, theme=None)
-    st.caption(chart_explanation(fig))
+    show_chart_guide(guide, fig, insight)
+
 
 
 
@@ -792,11 +992,14 @@ try:
         session_df = load_hive_view("vw_session_performance")
         raw_df = load_hive_results()
 except Exception as error:
-    st.error(
-        "Unable to load dashboard data. Streamlit Cloud should use committed CSV files "
-        "(STREAMLIT_CLOUD=true); local mode uses Hive (STREAMLIT_CLOUD=false)."
-    )
-    st.exception(error)
+    friendly_error(
+        "The race data could not be loaded",
+        "The dashboard needs the MotoGP results data to draw its charts, but it could not read it. "
+        "On Streamlit Cloud it reads the CSV files committed in the repository (data/processed/…); "
+        "on your own computer it reads Apache Hive, and falls back to the same CSV files if Hive is not running.",
+        "Check that data/processed/motogp_transformed_2020_2026.csv exists in the project, or start Hive and press "
+        "↻ Refresh Dashboard Data in the sidebar.",
+        error=error, kind="error")
     st.stop()
 
 # =========================================================
@@ -963,16 +1166,19 @@ if model is None:
 
 
 def model_status_notice():
-    """Explain on the ML pages which model is in use."""
+    """Explain on the ML pages which model is in use, in plain language."""
     if model_source == "retrained":
-        reason = (f"The saved file could not be loaded here ({type(model_load_error).__name__}: {model_load_error}). "
-                  if model_load_error is not None else "No saved model file was found. ")
-        st.info(
-            "Using a Decision Tree retrained automatically on this dashboard's data (same input features). "
-            + reason +
-            "This usually means the scikit-learn version here differs from the one used to train best_model.joblib. "
-            "To use the original file, pin that scikit-learn version in requirements.txt (see note on the Model Evaluation page)."
-        )
+        friendly_error(
+            "Predictions are running on a freshly trained back-up model",
+            ("The original saved model (best_model.joblib) was created with a different version of the scikit-learn "
+             "library and cannot be opened by the version installed here. "
+             if model_load_error is not None else
+             "The saved model file (best_model.joblib) was not found. ")
+            + "So that predictions keep working, the dashboard "
+            "automatically trained the same type of model (Decision Tree, same inputs) on the same race data.",
+            "Nothing for visitors to do. Developer: pin the scikit-learn version used for training in requirements.txt "
+            "(e.g. scikit-learn==1.9.0) to use the original file again.",
+            error=model_load_error, kind="info")
 
 
 # =========================================================
@@ -1116,11 +1322,12 @@ def get_latest_data():
 def render_latest_results(data, key_prefix="latest", compact=False):
     """Latest Results section, shared by Home Dashboard (tab 3) and page 11."""
     if data["error"] is not None:
-        st.warning("Latest Results data could not be loaded. The other dashboard sections are still available.")
-        st.caption(
-            "Cloud mode expects data/raw/motogp_latest_results_2026.csv; local mode reads the Hive latest-results table. "
-            f"Detail: {type(data['error']).__name__}: {data['error']}"
-        )
+        friendly_error(
+            "Latest 2026 results are not available",
+            "This section shows the newest Sprint and Grand Prix classifications, but the latest-results data could not be found.",
+            "On Streamlit Cloud commit data/raw/motogp_latest_results_2026.csv; on your computer load it into Hive. "
+            "All historical pages still work.",
+            error=data["error"], kind="info")
         return
 
     valid_latest_df = data["valid"]
@@ -1211,7 +1418,7 @@ def render_latest_results(data, key_prefix="latest", compact=False):
             color="podiums", hover_data=["top_10_finishes"],
             labels={"wins": "Wins", "rider_name": "Rider", "podiums": "Podiums", "top_10_finishes": "Top-10 finishes"},
             title="Top Riders by Wins"
-        ))
+        ), guide="latest_rider_wins")
     else:
         st.info("Rider KPI data (wins / podiums / top-10) is not available.")
 
@@ -1222,13 +1429,13 @@ def render_latest_results(data, key_prefix="latest", compact=False):
             st.subheader("Team Podiums — Latest Results")
             t = team_view.groupby("team_name", as_index=False)["podiums"].sum().sort_values("podiums")
             standard_chart(px.bar(t, x="podiums", y="team_name", orientation="h", color="podiums",
-                                  labels={"podiums": "Podiums", "team_name": "Team"}))
+                                  labels={"podiums": "Podiums", "team_name": "Team"}), guide="latest_team_podiums")
     with right:
         con_view = views.get("constructor", pd.DataFrame())
         if {"constructor_name", "podiums"}.issubset(con_view.columns) and not con_view.empty:
             st.subheader("Constructor Podiums — Latest Results")
             cv = con_view.groupby("constructor_name", as_index=False)["podiums"].sum()
-            standard_chart(px.pie(cv, names="constructor_name", values="podiums", hole=.5))
+            standard_chart(px.pie(cv, names="constructor_name", values="podiums", hole=.5), guide="latest_constructor_podiums")
 
     if compact:
         st.caption("Open page 11. Latest Results (2026) in the sidebar for all KPI tables.")
@@ -1248,6 +1455,8 @@ if page == "01. Home Dashboard":
     page_header("Championship Overview",
                 "Seven seasons of MotoGP results in one place — standings, rising riders, constructor strength and the latest timing snapshot.",
                 "Race & Performance", ["2020–2026", f"{len(raw_df):,} race records"], logo=motogp_logo)
+    page_intro('What happened in MotoGP from 2020 to 2026, and what is happening right now?',
+               "Tab 1 = seven-season overview, Tab 2 = latest race timing snapshot, Tab 3 = 2026 results. Hover any chart for exact values; every chart has a short 'How to read' note under it.")
     total_riders = raw_df["rider_name"].nunique() if "rider_name" in raw_df else 0
     total_events = raw_df["event_id"].nunique() if "event_id" in raw_df else 0
     total_points = metric_or_zero(valid_df, "points")
@@ -1262,6 +1471,19 @@ if page == "01. Home Dashboard":
     k5.metric("Championship Points", fmt(total_points))
     k6.metric("Podium Finishes", fmt(total_podiums))
 
+    with st.expander("🛠️ How this project works — from raw race data to predictions", expanded=False):
+        pipeline = [
+            ("1 · Collect", "Race results 2020–2026, 2026 latest results and live timing are collected from the MotoGP data services with Python scripts."),
+            ("2 · Clean & transform (ETL)", "Names, positions, points, dates and sessions are cleaned and standardised into one consistent table."),
+            ("3 · Store (Big Data)", "The data is loaded into an Apache Hive data warehouse (motogp_dw) with analytical views per rider, team, constructor and circuit."),
+            ("4 · Analyse", "This dashboard turns the Hive views into interactive charts — 2D, 3D and animated."),
+            ("5 · Predict (ML)", "A Decision Tree, chosen from four algorithms, estimates each rider's chance of a Top-10 finish."),
+            ("6 · Present", "Everything is deployed as this Streamlit web app (Hive locally, CSV copy on Streamlit Cloud)."),
+        ]
+        st.markdown('<div class="mg-steps">' + "".join(
+            f'<div class="mg-step"><b>{html.escape(t)}</b><span>{html.escape(d)}</span></div>' for t, d in pipeline)
+            + '</div>', unsafe_allow_html=True)
+
     tab_overview, tab_live, tab_latest = st.tabs(
         ["📊  Season Overview", "📡  Race Control · Live Timing", "🏆  Latest Results (2026)"])
     with tab_overview:
@@ -1271,11 +1493,11 @@ if page == "01. Home Dashboard":
                 st.subheader("Championship Points by Season")
                 d = season_df.sort_values("season_year")
                 standard_chart(px.bar(d, x="season_year", y="total_points", text="total_points",
-                                      labels={"season_year": "Season", "total_points": "Points"}))
+                                      labels={"season_year": "Season", "total_points": "Points"}), guide="home_points_season", insight=insight_text(lambda: f"Highest-scoring season: {int(d.loc[d['total_points'].idxmax(), 'season_year'])} with {fmt(d['total_points'].max())} points."))
             with right:
                 st.subheader("Race vs Sprint Distribution")
                 if {"session_type", "total_entries"}.issubset(session_df.columns):
-                    standard_chart(px.pie(session_df, names="session_type", values="total_entries", hole=.55))
+                    standard_chart(px.pie(session_df, names="session_type", values="total_entries", hole=.55), guide="home_race_sprint")
         st.subheader("Rider Performance — Bubble Chart")
         if {"rider_name", "total_points", "total_entries", "podium_finishes"}.issubset(rider_df.columns):
             bubbles = rider_df.groupby("rider_name", as_index=False).agg(
@@ -1297,7 +1519,7 @@ if page == "01. Home Dashboard":
                 color="podium_finishes", hover_name="rider_name", size_max=42,
                 labels={"total_entries": "Entries", "total_points": "Points",
                         "podium_finishes": "Podiums"}
-            ))
+            ), guide="home_rider_bubble")
         else:
             st.info("Rider bubble chart requires rider, points and finishing-position columns.")
         # Featured rider cards with local rider portraits (when available)
@@ -1328,7 +1550,7 @@ if page == "01. Home Dashboard":
                 home_top.sort_values("total_points"), x="total_points", y="rider_name",
                 orientation="h", text="total_points", color="podium_finishes",
                 hover_data=["total_entries"], labels={"total_points": "Championship Points", "rider_name": "Rider", "podium_finishes": "Podiums"}
-            ))
+            ), guide="home_top10", insight=insight_text(lambda: f"{home_top.iloc[0]['rider_name']} leads the dataset with {fmt(home_top.iloc[0]['total_points'])} points and {fmt(home_top.iloc[0]['podium_finishes'])} podiums."))
 
         # Additional dashboard visualisations
         chart_left, chart_right = st.columns(2)
@@ -1336,14 +1558,14 @@ if page == "01. Home Dashboard":
             st.subheader("🏆 Constructor Championship")
             if {"constructor_name", "total_points"}.issubset(constructor_df.columns):
                 constructor_chart = constructor_df.groupby("constructor_name", as_index=False)["total_points"].sum().sort_values("total_points", ascending=False)
-                standard_chart(px.bar(constructor_chart, x="constructor_name", y="total_points", color="total_points", text="total_points"))
+                standard_chart(px.bar(constructor_chart, x="constructor_name", y="total_points", color="total_points", text="total_points"), guide="home_constructor", insight=insight_text(lambda: f"{constructor_chart.iloc[0]['constructor_name']} has {constructor_chart.iloc[0]['total_points'] / constructor_chart['total_points'].sum() * 100:.0f}% of all constructor points."))
             else:
                 st.info("Constructor KPI data is unavailable.")
         with chart_right:
             st.subheader("🏁 Circuit Entries")
             if {"circuit_name", "total_entries"}.issubset(circuit_df.columns):
                 circuit_chart = circuit_df.groupby("circuit_name", as_index=False)["total_entries"].sum().nlargest(10, "total_entries").sort_values("total_entries")
-                standard_chart(px.bar(circuit_chart, x="total_entries", y="circuit_name", orientation="h", color="total_entries"))
+                standard_chart(px.bar(circuit_chart, x="total_entries", y="circuit_name", orientation="h", color="total_entries"), guide="home_circuit_entries")
             else:
                 st.info("Circuit KPI data is unavailable.")
 
@@ -1359,7 +1581,7 @@ if page == "01. Home Dashboard":
                     pos_counts = finish_positions.groupby("position", as_index=False).size().rename(columns={"size": "finishes"})
                     standard_chart(px.bar(pos_counts, x="position", y="finishes",
                                          labels={"position": "Finishing Position", "finishes": "Number of Results"},
-                                         color="finishes", text="finishes"))
+                                         color="finishes", text="finishes"), guide="home_finish_dist")
                 else:
                     st.info("No classified finishing-position data available.")
             else:
@@ -1369,7 +1591,7 @@ if page == "01. Home Dashboard":
             if {"season_year", "session_type"}.issubset(valid_df.columns):
                 session_trend = valid_df.groupby(["season_year", "session_type"], as_index=False).size().rename(columns={"size": "entries"})
                 standard_chart(px.bar(session_trend, x="season_year", y="entries", color="session_type", barmode="group",
-                                     labels={"season_year": "Season", "entries": "Rider Entries", "session_type": "Session"}))
+                                     labels={"season_year": "Season", "entries": "Rider Entries", "session_type": "Session"}), guide="home_entries_season")
             else:
                 st.info("Season or session-type data is not available.")
 
@@ -1380,7 +1602,7 @@ if page == "01. Home Dashboard":
                 podium_trend = valid_df[valid_df["position"] <= 3].groupby("season_year", as_index=False).size().rename(columns={"size": "podiums"})
                 if not podium_trend.empty:
                     standard_chart(px.line(podium_trend.sort_values("season_year"), x="season_year", y="podiums", markers=True,
-                                          labels={"season_year": "Season", "podiums": "Podium Finishes"}))
+                                          labels={"season_year": "Season", "podiums": "Podium Finishes"}), guide="home_podium_trend")
                 else:
                     st.info("No podium records found.")
             else:
@@ -1392,7 +1614,7 @@ if page == "01. Home Dashboard":
                 rider_scatter = rider_scatter[rider_scatter["starts"] >= 3].nlargest(25, "points_total")
                 if not rider_scatter.empty:
                     standard_chart(px.scatter(rider_scatter, x="avg_position", y="points_total", size="starts", color="points_total",
-                                             hover_name="rider_name", labels={"avg_position": "Average Finish (lower is better)", "points_total": "Total Points", "starts": "Starts"}))
+                                             hover_name="rider_name", labels={"avg_position": "Average Finish (lower is better)", "points_total": "Total Points", "starts": "Starts"}), guide="home_points_vs_pos")
                 else:
                     st.info("Not enough rider result history for this chart.")
             else:
@@ -1408,7 +1630,7 @@ if page == "01. Home Dashboard":
             if "season_year" in raw_df.columns:
                 coverage = raw_df.dropna(subset=["season_year"]).groupby("season_year", as_index=False).size().rename(columns={"size": "records"}).sort_values("season_year")
                 if not coverage.empty:
-                    standard_chart(px.area(coverage, x="season_year", y="records", markers=True, labels={"season_year": "Season", "records": "Dataset Records"}))
+                    standard_chart(px.area(coverage, x="season_year", y="records", markers=True, labels={"season_year": "Season", "records": "Dataset Records"}), guide="home_records_season")
                 else:
                     st.info("Season coverage is unavailable.")
             else:
@@ -1418,7 +1640,7 @@ if page == "01. Home Dashboard":
             if {"season_year", "session_type"}.issubset(raw_df.columns):
                 composition = raw_df.groupby(["season_year", "session_type"], as_index=False).size().rename(columns={"size": "records"})
                 if not composition.empty:
-                    standard_chart(px.bar(composition, x="season_year", y="records", color="session_type", barmode="stack", labels={"season_year": "Season", "records": "Records", "session_type": "Session Type"}))
+                    standard_chart(px.bar(composition, x="season_year", y="records", color="session_type", barmode="stack", labels={"season_year": "Season", "records": "Records", "session_type": "Session Type"}), guide="home_session_comp")
             else:
                 st.info("Season or session type fields are unavailable.")
 
@@ -1428,7 +1650,7 @@ if page == "01. Home Dashboard":
             if "circuit_name" in raw_df.columns:
                 circuit_volume = raw_df[raw_df["circuit_name"].notna()].groupby("circuit_name", as_index=False).size().rename(columns={"size": "records"}).nlargest(10, "records").sort_values("records")
                 if not circuit_volume.empty:
-                    standard_chart(px.bar(circuit_volume, x="records", y="circuit_name", orientation="h", color="records", labels={"records": "Records", "circuit_name": "Circuit"}))
+                    standard_chart(px.bar(circuit_volume, x="records", y="circuit_name", orientation="h", color="records", labels={"records": "Records", "circuit_name": "Circuit"}), guide="home_top_circuits")
                 else:
                     st.info("Circuit records are unavailable.")
             else:
@@ -1438,7 +1660,7 @@ if page == "01. Home Dashboard":
             key_fields = [c for c in ["season_year", "event_id", "session_type", "rider_name", "position", "points", "circuit_name"] if c in raw_df.columns]
             if key_fields and len(raw_df):
                 completeness = pd.DataFrame({"field": key_fields, "complete_pct": [round(raw_df[c].notna().mean() * 100, 2) for c in key_fields]})
-                standard_chart(px.bar(completeness.sort_values("complete_pct"), x="complete_pct", y="field", orientation="h", range_x=[0, 100], text="complete_pct", labels={"complete_pct": "Non-missing values (%)", "field": "Data Field"}))
+                standard_chart(px.bar(completeness.sort_values("complete_pct"), x="complete_pct", y="field", orientation="h", range_x=[0, 100], text="complete_pct", labels={"complete_pct": "Non-missing values (%)", "field": "Data Field"}), guide="home_completeness", insight=insight_text(lambda: f"Average completeness across key fields: {completeness['complete_pct'].mean():.1f}%."))
             else:
                 st.info("No key fields are available for completeness analysis.")
 
@@ -1499,17 +1721,19 @@ if page == "01. Home Dashboard":
                     with st.spinner("Retrieving latest timing snapshot..."):
                         live_df, live_source = load_live_timing()
                 except Exception as error:
-                    st.error("Unable to retrieve Live Timing data.")
-                    st.exception(error)
+                    friendly_error("Live Timing data could not be read",
+                                   "The timing snapshot exists but could not be opened.",
+                                   "Press ↻ Refresh Snapshot, or re-run the live-timing collector.", error=error)
                     live_df, live_source = pd.DataFrame(), "none"
 
                 if live_df is None or live_df.empty:
-                    st.warning("No Live Timing snapshot was found in Hive or in the project CSV files.")
-                    st.info(
-                        "Local: start Hive and load the snapshot into motogp_dw.motogp_live_timing_typed "
-                        "(scripts/collect_live_timing.py + ETL). Streamlit Cloud: commit "
-                        "data/raw/motogp_live_timing_latest.csv to the repository."
-                    )
+                    friendly_error(
+                        "No timing snapshot to show yet",
+                        "Live Timing shows the latest race timing collected from the MotoGP timing service. "
+                        "No snapshot was found in Hive or in the project CSV files.",
+                        "On your computer: run scripts/collect_live_timing.py and the ETL load into "
+                        "motogp_dw.motogp_live_timing_typed. On Streamlit Cloud: commit data/raw/motogp_live_timing_latest.csv.",
+                        kind="info")
                 else:
                     live_df = live_df.copy()
                     for col in ["position", "timing_order", "rider_number", "number_of_laps", "last_lap", "status_id"]:
@@ -1705,6 +1929,7 @@ if page == "01. Home Dashboard":
                             )
                             fig_gap.update_traces(marker_line_width=0, hovertemplate="<b>%{y}</b><br>Gap: %{x:.3f} s<extra></extra>")
                             st.plotly_chart(fig_gap, **STRETCH, config={"displayModeBar": False})
+                            show_chart_guide("live_gap")
                         else:
                             st.info("Gap-to-leader values are not available in this snapshot.")
                     else:
@@ -1777,6 +2002,7 @@ if page == "01. Home Dashboard":
                                     title="Best Position by Team",
                                 ),
                                 height=max(360, 34 * len(team_chart)),
+                                guide="live_team_best",
                             )
                         else:
                             st.info("Team positions are not available in this snapshot.")
@@ -1831,8 +2057,9 @@ if page == "01. Home Dashboard":
                         st.info("The MYT clock above updates every second. Race timing is the latest stored snapshot (Hive locally, CSV on Streamlit Cloud), not a continuous live stream. “Reload Timing Snapshot” only reloads the stored snapshot; run the MotoGP collector and ETL/Hive load process first to create a newer snapshot.")
                     st.caption("Source: MotoGP timing-gateway/livetiming-lite response collected by the project ETL and stored in motogp_dw.motogp_live_timing_typed.")
             except Exception as error:
-                st.error("Live Timing could not be displayed.")
-                st.exception(error)
+                friendly_error("Live Timing could not be displayed",
+                               "Something in the timing snapshot has an unexpected format, so this section was skipped. The rest of the dashboard still works.",
+                               "Press ↻ Refresh Snapshot or collect a new snapshot.", error=error)
 
         auto_refresh = st.toggle("Auto-refresh every 30 seconds", value=True, key="live_timing_auto_refresh")
         try:
@@ -1841,8 +2068,9 @@ if page == "01. Home Dashboard":
             else:
                 _render_live_board()
         except Exception as error:
-            st.error("Live Timing could not be displayed.")
-            st.exception(error)
+            friendly_error("Live Timing could not be displayed",
+                           "Something in the timing snapshot has an unexpected format, so this section was skipped. The rest of the dashboard still works.",
+                           "Press ↻ Refresh Snapshot or collect a new snapshot.", error=error)
 
     with tab_latest:
         # LATEST RESULTS — HOME DASHBOARD SECTION (same data as page 11)
@@ -1852,8 +2080,9 @@ if page == "01. Home Dashboard":
             latest_data_home = get_latest_data()
             render_latest_results(latest_data_home, key_prefix="home_latest", compact=True)
         except Exception as error:
-            st.error("Latest Results could not be displayed.")
-            st.exception(error)
+            friendly_error("Latest Results could not be displayed",
+                           "The 2026 results file has an unexpected format, so this tab was skipped. The other tabs still work.",
+                           "Check data/raw/motogp_latest_results_2026.csv (or the Hive latest-results table).", error=error)
 
 
 
@@ -1863,6 +2092,8 @@ if page == "01. Home Dashboard":
 # =========================================================
 elif page == "02. Individual Rider Analysis":
     page_header("Individual Rider Analysis", "Career form, finishing distribution, circuit strengths and 3D race trajectories for any rider.", "Race & Performance", ["Rider deep-dive"])
+    page_intro('How good is a specific rider, where are they strongest, and how did their career develop?',
+               'Choose a rider (and optionally filter seasons / Race vs Sprint), then move through the tabs from Season Form to the 3D views.')
     riders = sorted(rider_df["rider_name"].dropna().unique()) if "rider_name" in rider_df else []
     if not riders:
         st.warning("Rider data is unavailable.")
@@ -1911,9 +2142,9 @@ elif page == "02. Individual Rider Analysis":
             rider_tabs = st.tabs(["📈 Season Form", "🎯 Profile", "📊 Distribution", "🏁 Circuits & Speed", "🎞️ Animation & 3D", "🗂️ Data"])
             with rider_tabs[0]:
                 st.subheader("Championship Points Trend")
-                standard_chart(px.line(by_season, x="season_year", y="points", markers=True))
+                standard_chart(px.line(by_season, x="season_year", y="points", markers=True), guide="rider_points_trend", insight=insight_text(lambda: f"{chosen}'s best season in this selection: {int(by_season.loc[by_season['points'].idxmax(), 'season_year'])} ({fmt(by_season['points'].max())} points)."))
                 st.subheader("Wins and Podiums by Season")
-                standard_chart(px.bar(by_season, x="season_year", y=["wins", "podiums"], barmode="group"))
+                standard_chart(px.bar(by_season, x="season_year", y=["wins", "podiums"], barmode="group"), guide="rider_wins_podiums")
 
             with rider_tabs[1]:
                 st.subheader("Rider KPI Radar")
@@ -1931,29 +2162,29 @@ elif page == "02. Individual Rider Analysis":
                 fig = px.line_polar(radar, r="Normalized", theta="KPI", line_close=True,
                                     hover_data={"Value": True, "Normalized": False})
                 fig.update_traces(fill="toself")
-                standard_chart(fig)
+                standard_chart(fig, guide="rider_radar")
 
             with rider_tabs[2]:
                 st.subheader("Finishing Position — Box and Whisker")
                 standard_chart(px.box(history, x="session_type", y="position", color="session_type",
-                                      points="all", labels={"position": "Finishing Position"}))
+                                      points="all", labels={"position": "Finishing Position"}), guide="rider_box")
                 st.subheader("Finishing Position Histogram")
                 standard_chart(px.histogram(history, x="position", nbins=20,
-                                             labels={"position": "Finishing Position"}))
+                                             labels={"position": "Finishing Position"}), guide="rider_hist")
             with rider_tabs[3]:
                 st.subheader("Average Speed by Season")
                 speed = history[history["average_speed_kmh"] > 0].groupby("season_year", as_index=False).agg(
                     average_speed=("average_speed_kmh", "mean")
                 )
                 if not speed.empty:
-                    standard_chart(px.line(speed, x="season_year", y="average_speed", markers=True))
+                    standard_chart(px.line(speed, x="season_year", y="average_speed", markers=True), guide="rider_speed")
                 st.subheader("Circuit Performance")
                 circuits = history.groupby("circuit_name", as_index=False).agg(
                     points=("points", "sum"), avg_position=("position", "mean"),
                     entries=("position", "count")
                 ).sort_values("points", ascending=False).head(15)
                 standard_chart(px.bar(circuits.sort_values("points"), x="points", y="circuit_name",
-                                      orientation="h", hover_data=["avg_position", "entries"]))
+                                      orientation="h", hover_data=["avg_position", "entries"]), guide="rider_circuits", insight=insight_text(lambda: f"Strongest circuit for {chosen}: {circuits.iloc[0]['circuit_name']} ({fmt(circuits.iloc[0]['points'])} points, average finish P{circuits.iloc[0]['avg_position']:.1f})."))
 
             with rider_tabs[4]:
                 # ---------- Animated rider + 3D views ----------
@@ -2003,7 +2234,7 @@ elif page == "02. Individual Rider Analysis":
                                  args=[[str(i)], dict(mode="immediate", frame=dict(duration=0, redraw=True))])
                             for i in idx])],
                     )
-                    standard_chart(fig, height=520)
+                    standard_chart(fig, height=520, guide="rider_animation")
 
                     st.subheader("🧊 3D Rider Trajectory")
                     run3d = run.copy()
@@ -2021,7 +2252,7 @@ elif page == "02. Individual Rider Analysis":
                         zaxis=dict(title="Position (P1 on top)", autorange="reversed"),
                         camera=dict(eye=dict(x=1.6, y=-1.6, z=0.8))),
                         title="Race number × Season × Finishing position")
-                    standard_chart(fig3d, height=600)
+                    standard_chart(fig3d, height=600, guide="rider_3d", insight=insight_text(lambda: f"{chosen}: {int((run3d['position'] == 1).sum())} wins and {int((run3d['position'] <= 3).sum())} podiums across {len(run3d)} classified races shown here."))
 
                     piv = history.pivot_table(index="circuit_name", columns="season_year",
                                               values="position", aggfunc="mean")
@@ -2032,7 +2263,14 @@ elif page == "02. Individual Rider Analysis":
                         surf.update_layout(scene=dict(xaxis_title="Season", yaxis_title="Circuit",
                                                       zaxis=dict(title="Avg position", autorange="reversed")),
                                            title="Average finishing position per circuit and season")
-                        standard_chart(surf, height=620)
+                        if st.toggle("Show as a simple 2D heatmap (easier to read)", key="rider_surface_2d"):
+                            heat = px.imshow(piv, color_continuous_scale="RdYlGn_r", text_auto=".1f", aspect="auto",
+                                             labels={"x": "Season", "y": "Circuit", "color": "Avg position"},
+                                             title="Average finishing position per circuit and season (lower = better)")
+                            standard_chart(heat, height=max(420, 28 * len(piv) + 120),
+                                           insight="Same data as the 3D surface: each cell is one circuit in one season. Green cells = strong results, red cells = weak results.")
+                        else:
+                            standard_chart(surf, height=620, guide="rider_surface")
                     st.caption("Drag to rotate the 3D charts. Press Play to watch the rider through the season.")
                 else:
                     st.info("At least two classified races are needed for the animation and 3D views.")
@@ -2046,6 +2284,8 @@ elif page == "02. Individual Rider Analysis":
 # =========================================================
 elif page == "03. Team Analysis":
     page_header("Team Performance Centre", "Team profiles, rider line-ups and season-by-season points progression.", "Race & Performance", ["2020–2026"])
+    page_intro('Which teams score the most points, who rides for them, and how did they change over the seasons?',
+               'Pick a season or All Seasons. Team cards show the line-up; the charts below compare all teams.')
 
     required_team_fields = {"team_name", "season_year", "rider_name", "points"}
     if required_team_fields.issubset(raw_df.columns):
@@ -2237,7 +2477,7 @@ elif page == "03. Team Analysis":
                 color="total_points", text="total_points", color_continuous_scale="Turbo",
                 labels={"total_points": "Championship Points", "team_name": "Team"},
                 title=f"Team points — {selected_team_season}"
-            ))
+            ), guide="team_ranking", insight=insight_text(lambda: f"{team_summary.iloc[0]['team_name']} tops the table with {fmt(team_summary.iloc[0]['total_points'])} points."))
 
             st.subheader("🎞️ Animated Team Points by Season")
             season_team = team_data.groupby(["season_year", "team_name"], as_index=False).agg(
@@ -2260,7 +2500,7 @@ elif page == "03. Team Analysis":
                     legend_title_text="Team"
                 )
                 st.plotly_chart(animated_fig, **STRETCH, theme=None)
-                st.caption("Use the Play button on the chart to animate the season progression.")
+                show_chart_guide("team_animated")
 
             st.subheader("📈 Team Performance Trend")
             trend_data = season_team.copy()
@@ -2269,19 +2509,19 @@ elif page == "03. Team Analysis":
                     trend_data, x="season_year", y="total_points", color="team_name",
                     markers=True, hover_data=["total_points"],
                     labels={"season_year": "Season", "total_points": "Points", "team_name": "Team"}
-                ), height=480)
+                ), height=480, guide="team_trend")
 
             left, right = st.columns(2)
             with left:
                 st.subheader("Team Points Treemap")
-                standard_chart(px.treemap(team_summary, path=["team_name"], values="total_points"))
+                standard_chart(px.treemap(team_summary, path=["team_name"], values="total_points"), guide="team_treemap")
             with right:
                 st.subheader("Team Performance Bubble Chart")
                 standard_chart(px.scatter(
                     team_summary, x="total_entries", y="total_points",
                     size="total_points", color="team_name", hover_name="team_name",
                     size_max=48, labels={"total_entries": "Rider Entries", "total_points": "Points"}
-                ))
+                ), guide="team_bubble")
 
             st.subheader("Team Performance Data")
             show_table(team_summary)
@@ -2294,13 +2534,15 @@ elif page == "03. Team Analysis":
 # =========================================================
 elif page == "04. Constructor Analysis":
     page_header("Constructor Analysis", "Which manufacturers dominate the grid, and how concentrated the points really are.", "Race & Performance", ["Manufacturers"])
+    page_intro('Which motorcycle manufacturers dominate MotoGP, and how concentrated is their success?',
+               'Read the ranking first, then the Pareto chart to see how few brands earn most of the points.')
     if {"constructor_name", "total_points"}.issubset(constructor_df.columns):
         constructors = constructor_df.groupby("constructor_name", as_index=False).agg(
             total_points=("total_points", "sum"),
             total_entries=("total_entries", "sum") if "total_entries" in constructor_df else ("total_points", "count")
         ).sort_values("total_points", ascending=False)
         st.subheader("Constructor Championship Ranking")
-        standard_chart(px.bar(constructors, x="constructor_name", y="total_points"))
+        standard_chart(px.bar(constructors, x="constructor_name", y="total_points"), guide="constructor_ranking")
         st.subheader("Constructor Pareto Analysis")
         pareto = constructors.copy()
         total = pareto["total_points"].sum()
@@ -2313,7 +2555,7 @@ elif page == "04. Constructor Analysis":
                         name="Cumulative %", yaxis="y2", mode="lines+markers")
         fig.update_layout(yaxis2=dict(overlaying="y", side="right", range=[0, 100],
                                       title="Cumulative Percentage"))
-        standard_chart(fig)
+        standard_chart(fig, guide="constructor_pareto", insight=insight_text(lambda: f"{int((pareto['cumulative_percentage'] < 80).sum()) + 1} of {len(pareto)} manufacturers together earn 80% of all points."))
         show_table(constructors)
         add_download_csv(constructors, "motogp_constructor_analysis.csv")
     else:
@@ -2324,6 +2566,8 @@ elif page == "04. Constructor Analysis":
 # =========================================================
 elif page == "05. Race Results":
     page_header("Race Results Explorer", "Filter every classified Grand Prix and Sprint by season, session and event.", "Race & Performance", ["Race + Sprint"])
+    page_intro('What exactly happened in each race and sprint?',
+               'Filter by season, session and event; the classification table updates and can be downloaded as CSV.')
     data = valid_df.copy()
     f1, f2, f3 = st.columns(3)
     years = sorted(data["season_year"].dropna().astype(int).unique())
@@ -2345,11 +2589,11 @@ elif page == "05. Race Results":
         timeline = data.groupby("session_date", as_index=False).agg(points=("points", "sum")).dropna()
         st.subheader("Race Timeline")
         if not timeline.empty:
-            standard_chart(px.line(timeline, x="session_date", y="points", markers=True))
+            standard_chart(px.line(timeline, x="session_date", y="points", markers=True), guide="results_timeline")
     if {"session_type", "rider_name"}.issubset(data.columns):
         st.subheader("Session Type Distribution")
         counts = data["session_type"].value_counts().rename_axis("session_type").reset_index(name="records")
-        standard_chart(px.pie(counts, names="session_type", values="records", hole=.45))
+        standard_chart(px.pie(counts, names="session_type", values="records", hole=.45), guide="results_session_pie")
     st.subheader("Race Classification")
     result_cols = ["season_year", "event_name", "session_type", "rider_name",
                    "constructor_name", "position", "points", "status"]
@@ -2362,6 +2606,8 @@ elif page == "05. Race Results":
 # =========================================================
 elif page == "06. Circuit Analysis":
     page_header("Circuit Gallery & Performance", "Every circuit in the dataset by season, with real photos and track maps from Wikipedia / Wikimedia Commons. Missing images are flagged, never invented.", "Race & Performance", ["Circuits"])
+    page_intro('How do the circuits differ in speed and results, and how did that change by season?',
+               'Choose a season for the gallery, then scroll down for the comparison, 3D and animated circuit charts.')
 
     if {"circuit_name", "season_year"}.issubset(valid_df.columns):
         circuit_year_data = valid_df.copy()
@@ -2444,7 +2690,7 @@ elif page == "06. Circuit Analysis":
             chart_data["Season-Circuit"] = chart_data["season_year"].astype(str) + " · " + chart_data["circuit_name"]
             standard_chart(px.bar(chart_data.sort_values("total_entries"), x="total_entries", y="Season-Circuit",
                                   color="average_position", orientation="h", hover_data=["total_points", "average_speed"],
-                                  title="Entries by Circuit and Season", color_continuous_scale="Turbo"), height=max(430, 28 * len(chart_data)))
+                                  title="Entries by Circuit and Season", color_continuous_scale="Turbo"), height=max(430, 28 * len(chart_data)), guide="circuit_compare")
             st.subheader("🧊 3D Circuit Map — Entries × Speed × Position")
             allc = valid_df.dropna(subset=["circuit_name", "season_year"]).copy()
             allc["season_year"] = allc["season_year"].astype(int)
@@ -2458,7 +2704,7 @@ elif page == "06. Circuit Analysis":
                                    color_continuous_scale="Turbo",
                                    labels={"entries": "Entries", "avg_speed": "Avg speed (km/h)", "avg_pos": "Avg position"})
                 f3.update_layout(scene=dict(zaxis=dict(autorange="reversed")))
-                standard_chart(f3, height=600)
+                standard_chart(f3, height=600, guide="circuit_3d", insight=insight_text(lambda: f"Fastest circuit on average: {agg3.loc[agg3['avg_speed'].idxmax(), 'circuit_name']} ({agg3['avg_speed'].max():.1f} km/h); slowest: {agg3.loc[agg3['avg_speed'].idxmin(), 'circuit_name']} ({agg3['avg_speed'].min():.1f} km/h)."))
             sp = allc.pivot_table(index="circuit_name", columns="season_year", values="average_speed_kmh",
                                   aggfunc=lambda x: x[x > 0].mean())
             if sp.shape[0] >= 2 and sp.shape[1] >= 2:
@@ -2467,7 +2713,14 @@ elif page == "06. Circuit Analysis":
                                           colorscale="Turbo", colorbar=dict(title="km/h")))
                 sf.update_layout(scene=dict(xaxis_title="Season", yaxis_title="Circuit", zaxis_title="Avg speed (km/h)"),
                                  title="Average race speed by circuit and season")
-                standard_chart(sf, height=620)
+                if st.toggle("Show as a simple 2D heatmap (easier to read)", key="circuit_surface_2d"):
+                    heat = px.imshow(sp, color_continuous_scale="Turbo", text_auto=".0f", aspect="auto",
+                                     labels={"x": "Season", "y": "Circuit", "color": "km/h"},
+                                     title="Average race speed by circuit and season")
+                    standard_chart(heat, height=max(420, 28 * len(sp) + 120),
+                                   insight="Same data as the 3D surface: each cell is the average race speed of one circuit in one season. Blank cells = the circuit was not on that season's calendar.")
+                else:
+                    standard_chart(sf, height=620, guide="circuit_speed_surface")
             anim = allc.groupby(["season_year", "circuit_name"], as_index=False).agg(
                 avg_pos=("position", "mean"), entries=("position", "count"),
                 avg_speed=("average_speed_kmh", lambda x: x[x > 0].mean())).dropna(subset=["avg_speed"])
@@ -2480,7 +2733,7 @@ elif page == "06. Circuit Analysis":
                                 range_y=[anim["avg_pos"].max() * 1.05, max(anim["avg_pos"].min() * .9, 0)],
                                 labels={"avg_speed": "Avg speed (km/h)", "avg_pos": "Avg position"})
                 af.update_layout(showlegend=False)
-                standard_chart(af, height=560)
+                standard_chart(af, height=560, guide="circuit_animation")
             st.subheader("Circuit Performance Data")
             show_table(circuit_summary)
             add_download_csv(circuit_summary, "motogp_circuit_performance_2020_2026.csv")
@@ -2494,14 +2747,16 @@ elif page == "06. Circuit Analysis":
 # =========================================================
 elif page == "07. Trend Analysis":
     page_header("Historical Trend Analysis", "How total championship points moved from season to season.", "Insights & Prediction", ["Trends"])
+    page_intro('How has the championship grown season by season?',
+               'Follow the line and area charts, then the waterfall to see the change from one season to the next.')
     if {"season_year", "total_points"}.issubset(season_df.columns):
         trend = season_df.sort_values("season_year").copy()
         trend["points_change"] = trend["total_points"].diff()
         trend["points_change_pct"] = trend["total_points"].pct_change() * 100
         st.subheader("Championship Points Trend")
-        standard_chart(px.line(trend, x="season_year", y="total_points", markers=True))
+        standard_chart(px.line(trend, x="season_year", y="total_points", markers=True), guide="trend_line")
         st.subheader("Area Chart — Season Points")
-        standard_chart(px.area(trend, x="season_year", y="total_points"))
+        standard_chart(px.area(trend, x="season_year", y="total_points"), guide="trend_area")
         st.subheader("Waterfall — Change in Season Points")
         waterfall = trend.dropna(subset=["points_change"])
         if not waterfall.empty:
@@ -2513,7 +2768,7 @@ elif page == "07. Trend Analysis":
                 text=waterfall["points_change"].round(0),
                 connector={"line": {"color": "gray"}}
             ))
-            standard_chart(fig)
+            standard_chart(fig, guide="trend_waterfall", insight=insight_text(lambda: f"Biggest increase: {int(waterfall.loc[waterfall['points_change'].idxmax(), 'season_year'])} (+{fmt(waterfall['points_change'].max())} points vs the previous season)."))
         show_table(trend)
         add_download_csv(trend, "motogp_season_trends.csv")
     else:
@@ -2528,19 +2783,22 @@ elif page == "08. Race Prediction":
                 "Insights & Prediction", ["Decision-tree model", "Single rider + full grid"])
     model_status_notice()
     if model is None:
-        if model_load_error is not None:
-            st.error("Saved prediction model is incompatible with this environment, and automatic retraining also failed.")
-            st.caption(f"Model loading detail: {type(model_load_error).__name__}: {model_load_error}")
-        else:
-            st.error(f"Model file not found: {MODEL_PATH}")
-        if retrain_error is not None:
-            st.caption(f"Retraining detail: {type(retrain_error).__name__}: {retrain_error}")
-        st.info("All analytics pages (Home, Riders, Teams, Circuits, Latest Results, Live Timing) still work without the model.")
+        friendly_error(
+            "The prediction model is not available right now",
+            ("The saved model file could not be opened in this environment, and the automatic back-up training also did not succeed."
+             if model_load_error is not None else
+             "The model file (machine_learning/models/best_model.joblib) was not found, and the automatic back-up training did not succeed."),
+            "All analytics pages (Home, Riders, Teams, Circuits, Latest Results, Live Timing) still work. "
+            "To restore predictions, check that the model file exists and that requirements.txt pins the scikit-learn version used for training.",
+            error=retrain_error or model_load_error, kind="error")
     elif not {"rider_name", "constructor_name", "team_name", "circuit_name", "season_year",
               "session_type", "session_date", "position", "points"}.issubset(valid_df.columns):
         missing = sorted({"rider_name", "constructor_name", "team_name", "circuit_name", "season_year",
                           "session_type", "session_date", "position", "points"} - set(valid_df.columns))
-        st.warning("Prediction needs these columns in the results data: " + ", ".join(missing))
+        friendly_error("Some data needed for prediction is missing",
+                       "The prediction uses each rider's past results, but these columns are missing from the loaded data: "
+                       + ", ".join(missing) + ".",
+                       "Check that the processed CSV / Hive table is the full 2020–2026 results file.")
     else:
         riders = sorted(valid_df["rider_name"].dropna().unique())
         constructors = sorted(valid_df["constructor_name"].dropna().unique())
@@ -2570,29 +2828,80 @@ elif page == "08. Race Prediction":
                 "constructor_name": constructor, "team_name": team, "circuit_name": circuit,
             }
 
-        st.info(
-            "Prediction explanation: the model estimates whether an individual rider will finish in the Top 10. "
-            "It uses that rider's previous results for the selected session type (average finishing position, "
-            "average points, previous Top-10 rate and number of prior events), together with season, team, "
-            "constructor and circuit. Team/constructor are contextual inputs; this is not a standalone team prediction. "
-            "For the Full Grid, the same rider-level estimate is calculated separately for each rider."
-        )
+        page_intro(
+            "Will this rider finish in the Top 10 at this circuit?",
+            "Pick a rider, session, season and circuit, then press Predict. The team list only shows teams the rider "
+            "really raced for, and the constructor follows the team automatically. Turn on What-if mode to test a hypothetical transfer.")
+        with st.expander("ℹ️ How does the prediction work? (simple explanation)"):
+            st.markdown(
+                "- The model is a **Decision Tree**: a set of yes/no questions learned from 2020–2026 results, "
+                "e.g. *'Has this rider finished Top 10 in more than 60% of past races?'*\n"
+                "- It looks at the rider's **past form for the chosen session type** (average finish, average points, "
+                "Top-10 rate, number of earlier events) plus **season, team, constructor and circuit**.\n"
+                "- Only results **before** the chosen race date are used, so the model never sees the future.\n"
+                "- The output is a **probability** (0–100%). Above 50% means the model expects a Top-10 finish.\n"
+                "- **Full Grid** runs the same rider-level prediction for every rider of the latest season, "
+                "each with their **current** team and constructor."
+            )
         tab_one, tab_grid = st.tabs(["🎯  Single Rider", "🏁  Full Grid"])
 
         with tab_one:
+            # Valid rider–team pairings come from the rider's own race history, so a
+            # rider can only be predicted for a team they actually rode for.
+            # A clearly-labelled "what-if transfer" mode keeps the scenario feature.
+            def rider_lineups(rider_name):
+                hist = valid_df[valid_df["rider_name"] == rider_name].dropna(subset=["team_name"])
+                if hist.empty:
+                    return pd.DataFrame(columns=["team_name", "constructor_name", "first", "last"])
+                hist = hist.sort_values(sort_cols)
+                return (hist.groupby("team_name", as_index=False)
+                        .agg(constructor_name=("constructor_name", "last"),
+                             first=("season_year", "min"), last=("season_year", "max"))
+                        .sort_values("last", ascending=False).reset_index(drop=True))
+
+            def team_constructor(team_name):
+                rows = valid_df[valid_df["team_name"] == team_name].sort_values(sort_cols)["constructor_name"].dropna()
+                return rows.iloc[-1] if len(rows) else None
+
             x1, x2 = st.columns(2)
             with x1:
-                rider = st.selectbox("Rider", riders)
-                session_type = st.selectbox("Session Type", ["RAC", "SPR"])
-                prediction_season = st.selectbox("Prediction Season", list(range(2026, 2031)))
+                rider = st.selectbox("Rider", riders, key="pred_rider")
+                session_type = st.selectbox("Session Type", ["RAC", "SPR"], key="pred_session",
+                                            help="RAC = full Grand Prix race, SPR = Saturday Sprint (half distance).")
+                prediction_season = st.selectbox("Prediction Season", list(range(2026, 2031)), key="pred_season")
+                circuit = st.selectbox("Circuit", circuits, key="pred_circuit")
+            lineups = rider_lineups(rider)
             with x2:
-                constructor = st.selectbox("Constructor", constructors, key=f"pred_con_{rider}",
-                                           index=default_index(constructors, latest_value(rider, "constructor_name")))
-                team = st.selectbox("Team", teams, key=f"pred_team_{rider}",
-                                    index=default_index(teams, latest_value(rider, "team_name")))
-                circuit = st.selectbox("Circuit", circuits)
-            st.caption("Constructor and team default to the rider's most recent line-up; change them to test a 'what-if' move.")
-            race_date = st.date_input("Expected Race Date", value=pd.Timestamp.today().date())
+                what_if = st.toggle("🔀 What-if mode: imagine a transfer to another team", key=f"pred_whatif_{rider}",
+                                    help="Off = only the teams this rider has really raced for. "
+                                         "On = any team, to test a hypothetical transfer.")
+                if what_if or lineups.empty:
+                    team_options = teams
+                    default_team = latest_value(rider, "team_name")
+                else:
+                    team_options = lineups["team_name"].tolist()
+                    default_team = team_options[0]
+                team = st.selectbox("Team" + (" (any team — hypothetical)" if what_if else " (rider's own teams)"),
+                                    team_options, key=f"pred_team_{rider}_{what_if}",
+                                    index=default_index(team_options, default_team))
+                if not what_if and not lineups.empty:
+                    constructor = lineups.loc[lineups["team_name"] == team, "constructor_name"].iloc[0]
+                else:
+                    constructor = team_constructor(team) or latest_value(rider, "constructor_name")
+                st.text_input("Constructor (set automatically from the team)", value=str(constructor),
+                              disabled=True, key=f"pred_con_view_{rider}_{team}")
+                if not lineups.empty:
+                    st.caption("Team history: " + " · ".join(
+                        f"{r.team_name} ({int(r.first)}" + (f"–{int(r.last)})" if r.last != r.first else ")")
+                        for r in lineups.itertuples()))
+            if what_if and team not in lineups["team_name"].tolist():
+                friendly_error(
+                    "Hypothetical scenario",
+                    f"{rider} has never raced for {team}. The result below answers the question "
+                    f"\"what if {rider} moved to {team}?\" — it is a simulation, not a real line-up.",
+                    kind="info")
+            race_date = st.date_input("Expected Race Date", value=pd.Timestamp.today().date(), key="pred_date",
+                                      help="Only results BEFORE this date are used as the rider's history, so the model never 'sees the future'.")
             if st.button("Predict Top-10 Outcome", type="primary", key="predict_single"):
                 feats = build_features(rider, session_type, prediction_season, constructor, team, circuit, race_date)
                 input_data = pd.DataFrame([feats])
@@ -2600,22 +2909,47 @@ elif page == "08. Race Prediction":
                     probability = float(model.predict_proba(input_data)[0][1])
                     prediction = int(model.predict(input_data)[0])
                 except Exception as error:
-                    st.error("Prediction could not be generated. Check that the model input features match the trained model.")
-                    st.exception(error)
+                    friendly_error(
+                        "The model could not make this prediction",
+                        "The model received the inputs but could not calculate a result. This usually happens when the saved "
+                        "model was trained with different input columns than the ones the dashboard sends.",
+                        "Try another rider or circuit. If it keeps happening, re-train and re-save the model with the "
+                        "training notebook so its inputs match the dashboard.",
+                        error=error, kind="error")
                 else:
                     st.divider()
                     verdict, css = ("Top-10 finish likely", "yes") if prediction == 1 else ("Outside the Top-10", "no")
+                    scenario = " · what-if transfer" if what_if and team not in lineups["team_name"].tolist() else ""
                     st.markdown(
                         f'<div class="mg-result {css}"><div class="mg-kicker">Model verdict</div>'
                         f'<div class="mg-result-main">{verdict}</div>'
-                        f'<div class="mg-sub">{html.escape(rider)} · {html.escape(circuit)} · {session_type} {prediction_season}</div></div>',
+                        f'<div class="mg-sub">{html.escape(rider)} · {html.escape(str(team))} ({html.escape(str(constructor))}) · '
+                        f'{html.escape(circuit)} · {session_type} {prediction_season}{scenario}</div></div>',
                         unsafe_allow_html=True)
-                    m1, m2, m3 = st.columns(3)
+                    m1, m2, m3, m4 = st.columns(4)
                     m1.metric("Top-10 Probability", f"{probability * 100:.1f}%")
                     m2.metric("Previous Events", fmt(feats["previous_events_count"]))
                     m3.metric("Historical Top-10 Rate", f"{feats['previous_top10_rate'] * 100:.1f}%")
+                    m4.metric("Avg Previous Finish", f"P{feats['previous_position_mean']:.1f}" if feats["previous_events_count"] else "N/A")
                     if feats["previous_events_count"] == 0:
-                        st.warning("This rider has no earlier results for this session type before the chosen date, so the estimate relies on team/circuit effects only.")
+                        friendly_error(
+                            "No race history for this rider yet",
+                            "This rider has no earlier results for this session type before the chosen date, "
+                            "so the estimate relies only on team, constructor and circuit.",
+                            "Treat this probability with extra caution.", kind="info")
+                    # Plain-language reasons
+                    rate = feats["previous_top10_rate"] * 100
+                    reasons = []
+                    if feats["previous_events_count"]:
+                        reasons.append(f"finished in the Top 10 in {rate:.0f}% of {feats['previous_events_count']} earlier "
+                                       f"{'races' if session_type == 'RAC' else 'sprints'}")
+                        reasons.append(f"average finishing position so far is P{feats['previous_position_mean']:.1f}")
+                    reasons.append(f"rides for {team} on a {constructor}")
+                    st.markdown(
+                        f'<div class="mg-guide"><div><span class="mg-guide-tag insight">💡 Why this result</span>'
+                        f'{html.escape(rider)} {html.escape("; ".join(reasons))}. The model combines these facts with the circuit '
+                        f'and season to estimate a {probability * 100:.0f}% chance of a Top-10 finish.</div></div>',
+                        unsafe_allow_html=True)
                     gauge = go.Figure(go.Indicator(
                         mode="gauge+number", value=probability * 100, number={"suffix": "%"},
                         title={"text": "Estimated Top-10 Probability"},
@@ -2624,7 +2958,7 @@ elif page == "08. Race Prediction":
                                          {"range": [40, 60], "color": "#a8731f"},
                                          {"range": [60, 100], "color": "#1f7a5a"}],
                                "threshold": {"line": {"color": "#fff", "width": 3}, "value": 50}}))
-                    standard_chart(gauge, height=330)
+                    standard_chart(gauge, height=330, guide="pred_gauge")
                     st.caption("Probability is a model estimate, not a guarantee or betting advice.")
 
         with tab_grid:
@@ -2649,8 +2983,12 @@ elif page == "08. Race Prediction":
                     try:
                         grid_in["Top-10 probability (%)"] = (model.predict_proba(grid_in)[:, 1] * 100).round(1)
                     except Exception as error:
-                        st.error("Grid prediction failed. Check that the model input features match the trained model.")
-                        st.exception(error)
+                        friendly_error(
+                            "The full-grid prediction could not be calculated",
+                            "The model could not process the inputs for the whole grid. This usually means the saved model "
+                            "expects different input columns than the ones the dashboard sends.",
+                            "Try the Single Rider tab, or re-train and re-save the model so its inputs match the dashboard.",
+                            error=error, kind="error")
                     else:
                         out = grid_in[["rider_name", "team_name", "constructor_name", "previous_events_count",
                                        "previous_top10_rate", "Top-10 probability (%)"]].rename(columns={
@@ -2668,7 +3006,7 @@ elif page == "08. Race Prediction":
                         fig.add_vline(x=50, line_dash="dash", line_color="rgba(255,255,255,.5)")
                         fig.update_xaxes(range=[0, 108])
                         fig.update_layout(coloraxis_showscale=False)
-                        standard_chart(fig, height=max(380, 30 * len(out) + 120))
+                        standard_chart(fig, height=max(380, 30 * len(out) + 120), guide="pred_grid")
                         show_table(out)
                         add_download_csv(out, "motogp_grid_prediction.csv", "Download grid prediction")
                         st.caption("Probability is a model estimate, not a guarantee or betting advice.")
@@ -2679,6 +3017,8 @@ elif page == "08. Race Prediction":
 elif page == "09. Machine Learning":
     page_header("Machine Learning", "How the Top-10 predictor was built, what it looks at, and which signals matter most.",
                 "Insights & Prediction", ["Target: top_10", "CRISP-DM"])
+    page_intro('How was the prediction model built, and what does it look at?',
+               'See which inputs the model relies on most, then the six CRISP-DM steps followed in this project.')
     c1, c2, c3 = st.columns(3)
     c1.metric("Target variable", "top_10")
     c2.metric("Algorithms compared", "4")
@@ -2725,12 +3065,12 @@ elif page == "09. Machine Learning":
                     st.subheader("Importance by input")
                     grouped = fi.groupby("Input", as_index=False)["Importance"].sum().sort_values("Importance")
                     standard_chart(px.bar(grouped, x="Importance", y="Input", orientation="h",
-                                          color="Importance", color_continuous_scale=["#2a1822", "#e32645", "#ffd23f"]), height=420)
+                                          color="Importance", color_continuous_scale=["#2a1822", "#e32645", "#ffd23f"]), height=420, guide="ml_importance_input")
                 with right:
                     st.subheader("Top individual features")
                     top_fi = fi.sort_values("Importance", ascending=False).head(15).sort_values("Importance")
                     standard_chart(px.bar(top_fi, x="Importance", y="Feature", orientation="h",
-                                          color="Importance", color_continuous_scale=["#2a1822", "#e32645", "#ffd23f"]), height=420)
+                                          color="Importance", color_continuous_scale=["#2a1822", "#e32645", "#ffd23f"]), height=420, guide="ml_importance_feature")
                 with st.expander("Full feature-importance table"):
                     show_table(fi.sort_values("Importance", ascending=False)[["Feature", "Input", "Importance"]])
             else:
@@ -2767,6 +3107,8 @@ elif page == "09. Machine Learning":
 # =========================================================
 elif page == "10. Model Evaluation":
     page_header("Model Evaluation", "Validation comparison of four classifiers and the separate 2026 hold-out test for the deployed model.", "Insights & Prediction", ["Top-10 classification", "Validation vs test"])
+    page_intro('How accurate is the prediction model, and why was the Decision Tree chosen?',
+               'Compare the four algorithms first, then the final test on unseen 2026 data. Open the metric guide if the terms are new.')
 
     # Previously recorded validation metrics from the project's model evaluation.
     # Keep the split label visible so validation scores are not confused with test scores.
@@ -2788,6 +3130,19 @@ elif page == "10. Model Evaluation":
         "Metric": "ROC-AUC", "Score": 0.7166
     }])
 
+    with st.expander("📘 What do these metrics mean? (plain-language guide)", expanded=False):
+        st.markdown(
+            "The model answers one yes/no question: **will this rider finish in the Top 10?**\n\n"
+            "| Metric | Simple meaning | MotoGP example |\n|---|---|---|\n"
+            "| **Accuracy** | % of all predictions that were correct | Out of 100 predicted results, how many were right |\n"
+            "| **Precision** | When the model says *Top 10*, how often is it right? | Says 10 riders will be Top 10 → 7 really are = 70% |\n"
+            "| **Recall** | Of the riders who really finished Top 10, how many did the model catch? | 10 riders finished Top 10 → model predicted 7 of them = 70% |\n"
+            "| **F1-score** | One number that balances Precision and Recall | High only if the model is both careful and complete |\n"
+            "| **ROC-AUC** | How well the model ranks likely vs unlikely riders (0.5 = guessing, 1.0 = perfect) | 0.72 = clearly better than guessing |\n\n"
+            "**Validation** data was used to choose the best algorithm; **test** data (2026) was kept hidden until the end "
+            "to check the final model fairly — like a mock exam vs the real exam."
+        )
+
     st.subheader("📊 Validation Performance — Model Comparison")
     st.caption("Recorded validation results. Scores are shown as percentages; higher is better.")
     metric_long = validation_metrics.melt(
@@ -2802,7 +3157,7 @@ elif page == "10. Model Evaluation":
     )
     fig.update_traces(textposition="outside", cliponaxis=False)
     fig.update_yaxes(range=[0, 100], ticksuffix="%")
-    standard_chart(fig, height=480)
+    standard_chart(fig, height=480, guide="eval_validation")
 
     st.subheader("🏆 2026 Hold-out Test — Decision Tree")
     st.caption("Test results for the 2026 test split; kept separate from the validation comparison above.")
@@ -2818,7 +3173,7 @@ elif page == "10. Model Evaluation":
     )
     test_fig.update_traces(texttemplate="%{text:.2f}%", textposition="outside", cliponaxis=False)
     test_fig.update_xaxes(range=[0, 100], ticksuffix="%")
-    standard_chart(test_fig, height=390)
+    standard_chart(test_fig, height=390, guide="eval_test")
 
     st.subheader("Detailed Validation Results")
     validation_display = validation_metrics.copy()
@@ -2874,7 +3229,7 @@ elif page == "10. Model Evaluation":
             fig = px.imshow(cm, text_auto=True, x=["Predicted Not Top-10", "Predicted Top-10"],
                             y=["Actual Not Top-10", "Actual Top-10"],
                             color_continuous_scale="Reds", title="Confusion Matrix")
-            standard_chart(fig)
+            standard_chart(fig, guide="eval_confusion")
         else:
             st.warning("Prediction file found, but actual/predicted column names were not recognized.")
         roc_ready = False
@@ -2892,7 +3247,7 @@ elif page == "10. Model Evaluation":
                           title=f"ROC Curve (AUC = {roc_auc:.3f})")
             fig.add_shape(type="line", x0=0, y0=0, x1=1, y1=1,
                           line=dict(dash="dash", color="gray"))
-            standard_chart(fig)
+            standard_chart(fig, guide="eval_roc")
         elif not (target_col and probability_col):
             st.caption("ROC curve needs a probability/score column in the prediction file.")
     else:
@@ -2907,6 +3262,8 @@ elif page == "10. Model Evaluation":
 # =========================================================
 elif page == "11. Latest Results (2026)":
     page_header("Latest Results — 2026", "Completed Sprint and Grand Prix classifications from the latest-results dataset.", "Insights & Prediction", ["2026 season"])
+    page_intro('What are the newest 2026 Sprint and Grand Prix results?',
+               'Use the filters to choose a Grand Prix and session; the table and charts update automatically.')
     st.info(
         "This dataset is separate from the historical 2020–2026 table. "
         "Points are not included in this API extract."
