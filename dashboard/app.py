@@ -16,7 +16,21 @@ from zoneinfo import ZoneInfo
 # =========================================================
 # PROJECT CONFIGURATION
 # =========================================================
-PROJECT_ROOT = Path(__file__).resolve().parent.parent
+def _find_project_root():
+    """Project folder = the folder that holds data/ (and etl/). Normally app.py is in
+    <project>/dashboard/app.py, but this also works if app.py sits in the project
+    root itself (e.g. D:\\motogp_bigdata_fyp_new\\app.py)."""
+    here = Path(__file__).resolve().parent
+    for candidate in [here.parent, here, here.parent.parent]:
+        if (candidate / "data").is_dir() or (candidate / "etl").is_dir():
+            return candidate
+    return here.parent
+
+
+PROJECT_ROOT = _find_project_root()
+# Images / CSS: <project>/dashboard/assets, or an assets folder next to app.py.
+ASSETS_DIR = next((p for p in [PROJECT_ROOT / "dashboard" / "assets", Path(__file__).resolve().parent / "assets"]
+                   if p.is_dir()), PROJECT_ROOT / "dashboard" / "assets")
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
@@ -56,7 +70,7 @@ st.set_page_config(
     initial_sidebar_state="expanded"
 )
 
-CSS_PATH = PROJECT_ROOT / "dashboard" / "assets" / "style.css"
+CSS_PATH = ASSETS_DIR / "style.css"
 if CSS_PATH.exists():
     with open(CSS_PATH, "r", encoding="utf-8-sig") as css_file:
         st.markdown(f"<style>{css_file.read()}</style>", unsafe_allow_html=True)
@@ -259,6 +273,11 @@ div.stButton > button[kind="primary"], .stDownloadButton > button{border-radius:
 .mg-step b{display:block;color:#fff;font-family:'Barlow Condensed',sans-serif;font-size:1.1rem;letter-spacing:.6px;
   text-transform:uppercase;margin-bottom:5px;}
 .mg-step span{color:#aeb4c2;font-size:.86rem;line-height:1.45;}
+.mg-strip{height:105px;box-sizing:border-box;padding:13px 18px;border-radius:14px;border:1px solid rgba(227,38,69,.45);
+  background:linear-gradient(110deg,#191b25,#251820);overflow:hidden;}
+.mg-strip-k{font-size:11px;letter-spacing:1.5px;color:#ff8798;font-weight:800;}
+.mg-strip-v{font-size:1.15rem;font-weight:900;color:#fff;margin-top:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+.mg-strip-s{font-size:.8rem;color:#c7c9d3;margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
 /* chart guides, friendly alerts, page intros */
 .mg-guide,.mg-intro{margin:-4px 0 20px;padding:12px 16px;border-radius:12px;border:1px solid var(--mg-line);
   background:rgba(255,255,255,.025);color:#c9cdd8;font-size:.88rem;line-height:1.55;display:grid;gap:6px;}
@@ -404,10 +423,36 @@ def load_live_timing():
                 return _clean_columns(df), "Apache Hive (motogp_dw.motogp_live_timing_typed)"
         except Exception:
             pass
-    try:
-        return _clean_columns(load_cloud_csv(LIVE_TIMING_CSVS)), "CSV snapshot in the project folder"
-    except FileNotFoundError:
-        return pd.DataFrame(), "none"
+    for candidate in LIVE_TIMING_CSVS:
+        path = PROJECT_ROOT / candidate
+        if path.exists():
+            return _clean_columns(pd.read_csv(path, low_memory=False)), f"CSV snapshot: {candidate}"
+    # Any other live-timing CSV in data/ (newest first), e.g. data/raw/live_timing_2026-11-15.csv
+    found = sorted((PROJECT_ROOT / "data").glob("**/*live*timing*.csv"), key=lambda p: p.stat().st_mtime,
+                   reverse=True) if (PROJECT_ROOT / "data").is_dir() else []
+    if found:
+        return _clean_columns(pd.read_csv(found[0], low_memory=False)), f"CSV snapshot: {found[0].relative_to(PROJECT_ROOT)}"
+    return pd.DataFrame(), "none"
+
+
+def live_timing_diagnostics():
+    """Checks shown under Live Timing so anyone can see why it is (or is not) showing."""
+    rows = [("Project folder used", str(PROJECT_ROOT), PROJECT_ROOT.is_dir()),
+            ("Data mode", "CSV files" if IS_CLOUD else "Apache Hive (with CSV back-up)", True)]
+    if HIVE_IMPORT_ERROR is not None:
+        rows.append(("Hive connector (etl/hive_connector.py)", f"not usable: {type(HIVE_IMPORT_ERROR).__name__}: {HIVE_IMPORT_ERROR}", False))
+    elif not IS_CLOUD:
+        try:
+            df = HiveConnector().get_live_timing()
+            rows.append(("Hive table motogp_dw.motogp_live_timing_typed",
+                         f"{0 if df is None else len(df)} rows", df is not None and len(df) > 0))
+        except Exception as error:
+            rows.append(("Hive table motogp_dw.motogp_live_timing_typed",
+                         f"could not be read: {type(error).__name__}: {error}", False))
+    for candidate in LIVE_TIMING_CSVS:
+        rows.append((f"CSV {candidate}", "found" if (PROJECT_ROOT / candidate).exists() else "not found",
+                     (PROJECT_ROOT / candidate).exists()))
+    return pd.DataFrame(rows, columns=["Check", "Result", "OK"])
 
 
 @st.cache_resource(show_spinner=False)
@@ -422,7 +467,7 @@ def normalize_rider_name(name):
     name = "".join(c for c in name if not unicodedata.combining(c))
     return re.sub(r"[^a-z0-9]", "", name.lower())
 
-RIDER_IMAGE_DIR = PROJECT_ROOT / "dashboard" / "assets" / "riders"
+RIDER_IMAGE_DIR = ASSETS_DIR / "riders"
 
 def _name_key(name):
     """Order-independent key: 'MARQUEZ Marc' == 'Marc Marquez' == 'marc_marquez'."""
@@ -821,7 +866,7 @@ def get_circuit_images(circuit_name):
 
     # Local images make the gallery faster and allow offline display once cached.
     slug = re.sub(r"[^a-z0-9]+", "_", name.lower()).strip("_")
-    local_dir = PROJECT_ROOT / "dashboard" / "assets" / "circuits"
+    local_dir = ASSETS_DIR / "circuits"
     photo_local = next((local_dir / f"{slug}{ext}" for ext in (".jpg", ".jpeg", ".png", ".webp")
                         if (local_dir / f"{slug}{ext}").exists()), None)
     layout_local = next((local_dir / f"{slug}_layout{ext}" for ext in (".jpg", ".jpeg", ".png", ".webp")
@@ -1451,12 +1496,12 @@ def render_latest_results(data, key_prefix="latest", compact=False):
 # 01 HOME DASHBOARD
 # =========================================================
 if page == "01. Home Dashboard":
-    motogp_logo = PROJECT_ROOT / "dashboard" / "assets" / "motogp_logo.png"
+    motogp_logo = ASSETS_DIR / "motogp_logo.png"
     page_header("Championship Overview",
                 "Seven seasons of MotoGP results in one place — standings, rising riders, constructor strength and the latest timing snapshot.",
                 "Race & Performance", ["2020–2026", f"{len(raw_df):,} race records"], logo=motogp_logo)
     page_intro('What happened in MotoGP from 2020 to 2026, and what is happening right now?',
-               "Tab 1 = seven-season overview, Tab 2 = latest race timing snapshot, Tab 3 = 2026 results. Hover any chart for exact values; every chart has a short 'How to read' note under it.")
+               "The top strip shows Malaysia time, the live timing snapshot and the latest 2026 podium. Tab 1 = Live Timing race control, Tab 2 = latest 2026 results, Tab 3 = seven-season overview. Hover any chart for exact values; every chart has a short 'How to read' note under it.")
     total_riders = raw_df["rider_name"].nunique() if "rider_name" in raw_df else 0
     total_events = raw_df["event_id"].nunique() if "event_id" in raw_df else 0
     total_points = metric_or_zero(valid_df, "points")
@@ -1484,8 +1529,83 @@ if page == "01. Home Dashboard":
             f'<div class="mg-step"><b>{html.escape(t)}</b><span>{html.escape(d)}</span></div>' for t, d in pipeline)
             + '</div>', unsafe_allow_html=True)
 
-    tab_overview, tab_live, tab_latest = st.tabs(
-        ["📊  Season Overview", "📡  Race Control · Live Timing", "🏆  Latest Results (2026)"])
+    # Live wall clock: Malaysia Time (UTC+8). This clock is independent of
+    # the stored race snapshot and does not imply that timing data is streaming.
+    # Top strip: Malaysia clock + live snapshot headline + latest 2026 podium,
+    # always visible on Home before the tabs.
+    strip_clock, strip_live, strip_latest = st.columns([1, 1.2, 1.2])
+    with strip_clock:
+        embed_html(
+            """
+            <style>html,body{margin:0;padding:0;background:transparent;}</style>
+            <div style="font-family:Arial,sans-serif;background:linear-gradient(110deg,#191b25,#251820);
+                        border:1px solid rgba(227,38,69,.45);border-radius:14px;padding:13px 18px;color:#fff;
+                        box-sizing:border-box;height:103px;margin:0;">
+              <div style="font-size:11px;letter-spacing:1.5px;color:#ff8798;font-weight:800;">
+                🕒 MALAYSIA TIME · MYT (UTC+8)
+              </div>
+              <div id="motogp-myt-clock" style="font-size:30px;font-weight:900;letter-spacing:1px;
+                        font-variant-numeric:tabular-nums;margin-top:3px;">--:--:--</div>
+              <div id="motogp-myt-date" style="font-size:13px;color:#c7c9d3;margin-top:2px;">Loading date…</div>
+            </div>
+            <script>
+              const timeNode = document.getElementById("motogp-myt-clock");
+              const dateNode = document.getElementById("motogp-myt-date");
+              function updateMalaysiaClock() {
+                const now = new Date();
+                const options = { timeZone: "Asia/Kuala_Lumpur", hour: "2-digit",
+                  minute: "2-digit", second: "2-digit", hour12: false };
+                timeNode.textContent = new Intl.DateTimeFormat("en-GB", options).format(now);
+                dateNode.textContent = new Intl.DateTimeFormat("en-GB", {
+                  timeZone: "Asia/Kuala_Lumpur", weekday: "long", day: "2-digit",
+                  month: "long", year: "numeric"
+                }).format(now);
+              }
+              updateMalaysiaClock();
+              setInterval(updateMalaysiaClock, 1000);
+            </script>
+            """,
+            height=105
+        )
+    with strip_live:
+        try:
+            _live_head, _live_src = load_live_timing()
+        except Exception:
+            _live_head, _live_src = pd.DataFrame(), "none"
+        if _live_head is not None and not _live_head.empty:
+            _r = _live_head.iloc[0]
+            _ev = html.escape(str(_r.get("event_name", "MotoGP Event")))
+            _se = html.escape(str(_r.get("session_name", "")))
+            _stt = html.escape(str(_r.get("session_status", "")))
+            _live_html = (f'<div class="mg-strip"><div class="mg-strip-k">📡 LIVE TIMING SNAPSHOT</div>'
+                          f'<div class="mg-strip-v">{_ev}</div><div class="mg-strip-s">Session {_se} · status {_stt} · '
+                          f'full board in the Live Timing tab below</div></div>')
+        else:
+            _live_html = ('<div class="mg-strip"><div class="mg-strip-k">📡 LIVE TIMING SNAPSHOT</div>'
+                          '<div class="mg-strip-v">No snapshot found</div><div class="mg-strip-s">Open the Live Timing tab '
+                          'below for the data check</div></div>')
+        st.markdown(_live_html, unsafe_allow_html=True)
+    with strip_latest:
+        try:
+            _lat = get_latest_data()["valid"]
+            _pod = _lat.copy()
+            if "session_date" in _pod and _pod["session_date"].notna().any():
+                _pod = _pod[_pod["session_date"] == _pod["session_date"].max()]
+            if "session_type" in _pod and (_pod["session_type"] == "RAC").any():
+                _pod = _pod[_pod["session_type"] == "RAC"]
+            _pod = _pod[pd.to_numeric(_pod["position"], errors="coerce").between(1, 3)].sort_values("position")
+            _names = " · ".join(f"P{int(p)} {html.escape(str(n))}" for p, n in zip(_pod["position"], _pod["rider_name"]))
+            _evn = html.escape(str(_pod.iloc[0].get("event_name", "Latest Grand Prix")))
+            _lat_html = (f'<div class="mg-strip"><div class="mg-strip-k">🏆 LATEST RESULT 2026</div>'
+                         f'<div class="mg-strip-v">{_evn}</div><div class="mg-strip-s">{_names}</div></div>')
+        except Exception:
+            _lat_html = ('<div class="mg-strip"><div class="mg-strip-k">🏆 LATEST RESULT 2026</div>'
+                         '<div class="mg-strip-v">Not available</div><div class="mg-strip-s">See the Latest Results tab below</div></div>')
+        st.markdown(_lat_html, unsafe_allow_html=True)
+
+    # Live Timing is the FIRST tab, so it is the first thing visible on Home.
+    tab_live, tab_latest, tab_overview = st.tabs(
+        ["📡  Live Timing · Race Control", "🏆  Latest Results (2026)", "📊  Season Overview 2020–2026"])
     with tab_overview:
         if "season_year" in season_df and "total_points" in season_df:
             left, right = st.columns(2)
@@ -1676,38 +1796,6 @@ if page == "01. Home Dashboard":
              "Latest timing snapshot stored in Apache Hive • Rider leaderboard • Session intelligence")
         )
 
-        # Live wall clock: Malaysia Time (UTC+8). This clock is independent of
-        # the stored race snapshot and does not imply that timing data is streaming.
-        embed_html(
-            """
-            <div style="font-family:Arial,sans-serif;background:linear-gradient(110deg,#191b25,#251820);
-                        border:1px solid rgba(227,38,69,.45);border-radius:14px;padding:13px 18px;color:#fff;">
-              <div style="font-size:11px;letter-spacing:1.5px;color:#ff8798;font-weight:800;">
-                CURRENT LOCAL TIME · MALAYSIA (MYT / UTC+8)
-              </div>
-              <div id="motogp-myt-clock" style="font-size:30px;font-weight:900;letter-spacing:1px;
-                        font-variant-numeric:tabular-nums;margin-top:3px;">--:--:--</div>
-              <div id="motogp-myt-date" style="font-size:13px;color:#c7c9d3;margin-top:2px;">Loading date…</div>
-            </div>
-            <script>
-              const timeNode = document.getElementById("motogp-myt-clock");
-              const dateNode = document.getElementById("motogp-myt-date");
-              function updateMalaysiaClock() {
-                const now = new Date();
-                const options = { timeZone: "Asia/Kuala_Lumpur", hour: "2-digit",
-                  minute: "2-digit", second: "2-digit", hour12: false };
-                timeNode.textContent = new Intl.DateTimeFormat("en-GB", options).format(now);
-                dateNode.textContent = new Intl.DateTimeFormat("en-GB", {
-                  timeZone: "Asia/Kuala_Lumpur", weekday: "long", day: "2-digit",
-                  month: "long", year: "numeric"
-                }).format(now);
-              }
-              updateMalaysiaClock();
-              setInterval(updateMalaysiaClock, 1000);
-            </script>
-            """,
-            height=105
-        )
 
         def _render_live_board():
             try:
@@ -1734,6 +1822,10 @@ if page == "01. Home Dashboard":
                         "On your computer: run scripts/collect_live_timing.py and the ETL load into "
                         "motogp_dw.motogp_live_timing_typed. On Streamlit Cloud: commit data/raw/motogp_live_timing_latest.csv.",
                         kind="info")
+                    st.markdown("**🔎 Data check — why is Live Timing empty?**")
+                    diag = live_timing_diagnostics()
+                    diag["OK"] = diag["OK"].map({True: "✅", False: "❌"})
+                    st.dataframe(diag, **STRETCH, hide_index=True)
                 else:
                     live_df = live_df.copy()
                     for col in ["position", "timing_order", "rider_number", "number_of_laps", "last_lap", "status_id"]:
@@ -1795,6 +1887,10 @@ if page == "01. Home Dashboard":
                     )
 
                     st.caption(f"Data source: {live_source}")
+                    if st.toggle("🔎 Show data-source check", key="live_diag_toggle"):
+                        diag = live_timing_diagnostics()
+                        diag["OK"] = diag["OK"].map({True: "✅", False: "❌"})
+                        st.dataframe(diag, **STRETCH, hide_index=True)
                     total_riders = len(live_df)
                     classified = live_df[live_df["position"].fillna(-1) > 0].copy() if "position" in live_df.columns else live_df.copy()
                     unclassified_count = total_riders - len(classified)
