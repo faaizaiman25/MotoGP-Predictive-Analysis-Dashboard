@@ -333,6 +333,8 @@ div.stButton > button[kind="primary"], .stDownloadButton > button{border-radius:
 .lr-win-n{color:#fff;font-weight:900;font-size:.92rem;margin-top:3px}
 .lr-win-t{color:#aeb4c2;font-size:.72rem}
 @media(max-width:900px){.lr-tiles{grid-template-columns:repeat(2,1fr)}.lr-photo{height:120px}}
+h3{border-left:4px solid var(--mg-red);padding-left:10px;}
+[data-testid="stExpander"] summary{font-weight:700;}
 /* chart guides, friendly alerts, page intros */
 .mg-guide,.mg-intro{margin:-4px 0 20px;padding:12px 16px;border-radius:12px;border:1px solid var(--mg-line);
   background:rgba(255,255,255,.025);color:#c9cdd8;font-size:.88rem;line-height:1.55;display:grid;gap:6px;}
@@ -1955,6 +1957,48 @@ def season_champions_table(df):
     return champs
 
 
+def render_hall_of_fame(df):
+    """All-time Top 3 riders 2020–2026 as a podium, plus record holders."""
+    if not {"rider_name", "points", "position"}.issubset(df.columns) or df.empty:
+        return
+    d = df.copy()
+    d["points"] = pd.to_numeric(d["points"], errors="coerce").fillna(0)
+    agg = d.groupby("rider_name", as_index=False).agg(points=("points", "sum"),
+                                                      wins=("position", lambda x: int((x == 1).sum())),
+                                                      podiums=("position", lambda x: int((x <= 3).sum())),
+                                                      starts=("position", "size"))
+    agg = agg.sort_values("points", ascending=False).reset_index(drop=True)
+    last = (d.sort_values("session_date") if "session_date" in d.columns else d).groupby("rider_name").last()
+    rows = []
+    for i, r in agg.head(3).iterrows():
+        rows.append({"position": i + 1, "rider_name": r["rider_name"],
+                     "team_name": f"{fmt(r['points'])} pts · {fmt(r['wins'])} wins · {fmt(r['podiums'])} podiums",
+                     "constructor_name": last.loc[r["rider_name"]].get("constructor_name") if r["rider_name"] in last.index else None})
+    section_title("Hall of Fame 2020–2026", "👑 All-Time Top 3 Riders",
+                  "The three riders with the most championship points across all seven seasons in the dataset.")
+    left, right = st.columns([3, 2])
+    with left:
+        st.markdown(podium_steps_html(rows), unsafe_allow_html=True)
+    with right:
+        records = []
+        if not agg.empty:
+            w = agg.sort_values("wins", ascending=False).iloc[0]
+            p = agg.sort_values("podiums", ascending=False).iloc[0]
+            s_ = agg.sort_values("starts", ascending=False).iloc[0]
+            records = [("🥇 Most wins", w["rider_name"], f"{fmt(w['wins'])} wins"),
+                       ("🏆 Most podiums", p["rider_name"], f"{fmt(p['podiums'])} podiums"),
+                       ("🏁 Most starts", s_["rider_name"], f"{fmt(s_['starts'])} races + sprints")]
+        if "season_year" in d.columns:
+            best = d.groupby(["season_year", "rider_name"])["points"].sum().sort_values(ascending=False)
+            if len(best):
+                (yr, nm), pts = best.index[0], best.iloc[0]
+                records.append(("⭐ Best single season", nm, f"{fmt(pts)} pts in {int(yr)}"))
+        st.markdown('<div class="lr-card"><div class="lr-card-k">📜 RECORD BOOK</div>' + "".join(
+            f"<div style='margin-top:6px'><span class='lr-muted'>{html.escape(k)}</span><br><b>{html.escape(str(n))}</b> "
+            f"<span class='lr-muted'>· {html.escape(v)}</span></div>" for k, n, v in records) + "</div>",
+            unsafe_allow_html=True)
+
+
 def render_home_bigdata(df):
     """Additional Home charts: each answers one clear question about 2020–2026."""
     need = {"season_year", "rider_name", "position", "points"}
@@ -2087,6 +2131,17 @@ def render_home_bigdata(df):
                            height=420, guide="bd_calendar")
 
 
+def kpi_tiles(items, columns=None):
+    """Eye-catching KPI cards: items = [(icon, label, value, sub-text), ...]."""
+    n = columns or min(len(items), 6)
+    st.markdown(
+        f'<div class="lr-tiles" style="grid-template-columns:repeat({n},minmax(0,1fr))">' + "".join(
+            f'<div class="lr-tile"><div class="lr-tile-i">{i}</div><div class="lr-tile-k">{html.escape(str(k))}</div>'
+            f'<div class="lr-tile-v" title="{html.escape(str(v))}">{html.escape(str(v))}</div>'
+            f'<div class="lr-tile-s">{html.escape(str(sub))}</div></div>' for i, k, v, sub in items) + "</div>",
+        unsafe_allow_html=True)
+
+
 def stat_row_html(items):
     """Compact stat boxes that never truncate long numbers (unlike narrow st.metric)."""
     return ('<div class="team-kpi-grid">' + "".join(
@@ -2193,13 +2248,12 @@ if page == "01. Home Dashboard":
     total_podiums = int((valid_df["position"] <= 3).sum()) if "position" in valid_df else 0
     total_seasons = int(valid_df["season_year"].nunique()) if "season_year" in valid_df else 0
 
-    k1, k2, k3, k4, k5, k6 = st.columns(6)
-    k1.metric("Records", fmt(len(raw_df)))
-    k2.metric("Riders", fmt(total_riders))
-    k3.metric("Events", fmt(total_events))
-    k4.metric("Seasons", fmt(total_seasons))
-    k5.metric("Championship Points", fmt(total_points))
-    k6.metric("Podium Finishes", fmt(total_podiums))
+    kpi_tiles([("🗄️", "Race records", fmt(len(raw_df)), "rows in the data warehouse"),
+               ("🏍️", "Riders", fmt(total_riders), "different riders 2020–2026"),
+               ("🏁", "Events", fmt(total_events), "Grand Prix weekends"),
+               ("📅", "Seasons", fmt(total_seasons), "2020 → 2026"),
+               ("⭐", "Championship points", fmt(total_points), "awarded in total"),
+               ("🏆", "Podium finishes", fmt(total_podiums), "top-3 results")])
 
     with st.expander("🛠️ How this project works — from raw race data to predictions", expanded=False):
         pipeline = [
@@ -2293,6 +2347,11 @@ if page == "01. Home Dashboard":
     tab_live, tab_latest, tab_overview = st.tabs(
         ["📡  Live Timing · Race Control", "🏆  Latest Results (2026)", "📊  Season Overview 2020–2026"])
     with tab_overview:
+        try:
+            render_hall_of_fame(valid_df)
+        except Exception as error:
+            friendly_error("Hall of Fame could not be drawn", "The all-time podium hit an unexpected data format.", error=error)
+        section_title("Season by season", "📊 Championship Overview")
         if "season_year" in season_df and "total_points" in season_df:
             left, right = st.columns(2)
             with left:
@@ -2592,11 +2651,10 @@ if page == "01. Home Dashboard":
                     _lap_max = pd.to_numeric(live_df.get("number_of_laps", pd.Series(dtype=float)), errors="coerce").max()
                     max_lap = int(_lap_max) if pd.notna(_lap_max) else 0
                     team_count = live_df["team_name"].nunique() if "team_name" in live_df.columns else 0
-                    k1, k2, k3, k4 = st.columns(4)
-                    k1.metric("Riders in Snapshot", f"{total_riders:,}")
-                    k2.metric("Classified Positions", f"{len(classified):,}")
-                    k3.metric("Highest Lap Count", f"{max_lap:,}")
-                    k4.metric("Teams Represented", f"{team_count:,}")
+                    kpi_tiles([("🏍️", "Riders in snapshot", f"{total_riders:,}", "on the timing screen"),
+                               ("📍", "Classified positions", f"{len(classified):,}", "riders with a position"),
+                               ("🔄", "Highest lap count", f"{max_lap:,}", "laps completed by the leader"),
+                               ("🛠️", "Teams represented", f"{team_count:,}", "teams in this session")], columns=4)
                     if unclassified_count:
                         st.caption(f"{unclassified_count} rider(s) have no classified position in this snapshot and appear at the bottom of the leaderboard.")
 
@@ -2906,11 +2964,16 @@ elif page == "02. Individual Rider Analysis":
                 rider_placeholder(chosen)
         with p2:
             st.subheader(chosen)
-            a, b, c, d = st.columns(4)
-            a.metric("Points", fmt(points))
-            b.metric("Entries", fmt(entries))
-            c.metric("Podiums", fmt(podiums))
-            d.metric("Avg Position", f"{avg_pos:.2f}" if pd.notna(avg_pos) else "N/A")
+            _wins = int((history["position"] == 1).sum()) if not history.empty else 0
+            _team = history.sort_values("session_date")["team_name"].dropna().iloc[-1] \
+                if "team_name" in history and history["team_name"].notna().any() and "session_date" in history else ""
+            if _team:
+                st.caption(f"Latest team: {_team}")
+            kpi_tiles([("⭐", "Points", fmt(points), "career total"),
+                       ("🏁", "Entries", fmt(entries), "races + sprints"),
+                       ("🥇", "Wins", fmt(_wins), "in selected filters"),
+                       ("🏆", "Podiums", fmt(podiums), "top-3 finishes"),
+                       ("📈", "Avg position", f"{avg_pos:.2f}" if pd.notna(avg_pos) else "N/A", "lower is better")], columns=5)
 
         if history.empty:
             st.info("No rider records for the selected filters.")
@@ -3168,11 +3231,12 @@ elif page == "03. Team Analysis":
             total_team_points = int(display_data["points"].sum())
             total_teams = display_data["team_name"].nunique()
             total_rider_entries = len(display_data)
-            k1, k2, k3, k4 = st.columns(4)
-            k1.metric("Teams", fmt(total_teams))
-            k2.metric("Rider Entries", fmt(total_rider_entries))
-            k3.metric("Championship Points", fmt(total_team_points))
-            k4.metric("Seasons", fmt(display_data["season_year"].nunique()))
+            _top_team = team_summary.iloc[0] if not team_summary.empty else None
+            kpi_tiles([("🛠️", "Teams", fmt(total_teams), "in the selection"),
+                       ("🏍️", "Rider entries", fmt(total_rider_entries), "race + sprint starts"),
+                       ("⭐", "Championship points", fmt(total_team_points), "scored by all teams"),
+                       ("🏆", "Top team", str(_top_team["team_name"]) if _top_team is not None else "—",
+                        f"{fmt(_top_team['total_points'])} pts" if _top_team is not None else "")], columns=4)
 
             st.subheader("📸 Team Gallery & Rider Line-up")
             st.caption(
@@ -3354,7 +3418,11 @@ elif page == "05. Race Results":
         data = data[data["session_type"] == session]
     if event != "All":
         data = data[data["event_name"] == event]
-    st.metric("Filtered Result Records", fmt(len(data)))
+    _winners = data[data["position"] == 1] if "position" in data else data.iloc[0:0]
+    kpi_tiles([("🗄️", "Result records", fmt(len(data)), "after filters"),
+               ("🏁", "Events", fmt(data["event_name"].nunique()) if "event_name" in data else "—", "Grand Prix in selection"),
+               ("🎖️", "Different winners", fmt(_winners["rider_name"].nunique()) if "rider_name" in data else "—", "race + sprint"),
+               ("⭐", "Points awarded", fmt(data["points"].sum()) if "points" in data else "—", "in selection")], columns=4)
     if "session_date" in data and "points" in data:
         timeline = data.groupby("session_date", as_index=False).agg(points=("points", "sum")).dropna()
         st.subheader("Race Timeline")
@@ -3412,10 +3480,12 @@ elif page == "06. Circuit Analysis":
             ).sort_values(["season_year", "circuit_name"])
 
             st.subheader(f"Circuit Performance Overview — {selected_year}")
-            m1, m2, m3 = st.columns(3)
-            m1.metric("Selected Season", str(selected_year))
-            m2.metric("Circuits", f"{circuit_year_data['circuit_name'].nunique():,}")
-            m3.metric("Race Records", f"{len(circuit_year_data):,}")
+            _fast = circuit_summary.dropna(subset=["average_speed"])
+            kpi_tiles([("📅", "Selected season", str(selected_year), "change it above"),
+                       ("🏟️", "Circuits", f"{circuit_year_data['circuit_name'].nunique():,}", "on the calendar"),
+                       ("🗄️", "Race records", f"{len(circuit_year_data):,}", "results this season"),
+                       ("⚡", "Fastest circuit", str(_fast.loc[_fast["average_speed"].idxmax(), "circuit_name"]) if not _fast.empty else "—",
+                        f"{_fast['average_speed'].max():.1f} km/h average" if not _fast.empty else "")], columns=4)
 
             st.subheader(f"Circuit Gallery — {selected_year} Season")
             season_circuits = circuit_summary[
@@ -3528,6 +3598,13 @@ elif page == "07. Trend Analysis":
         trend = season_df.sort_values("season_year").copy()
         trend["points_change"] = trend["total_points"].diff()
         trend["points_change_pct"] = trend["total_points"].pct_change() * 100
+        _best = trend.loc[trend["total_points"].idxmax()]
+        _jump = trend.dropna(subset=["points_change"])
+        kpi_tiles([("📅", "Seasons analysed", fmt(len(trend)), f"{int(trend['season_year'].min())} → {int(trend['season_year'].max())}"),
+                   ("🔝", "Biggest season", str(int(_best["season_year"])), f"{fmt(_best['total_points'])} points"),
+                   ("📈", "Biggest jump", str(int(_jump.loc[_jump["points_change"].idxmax(), "season_year"])) if not _jump.empty else "—",
+                    f"+{fmt(_jump['points_change'].max())} points vs year before" if not _jump.empty else ""),
+                   ("⚡", "Sprint era", "2023 →", "Sprint races add a 2nd result every weekend")], columns=4)
         st.subheader("Championship Points Trend")
         standard_chart(px.line(trend, x="season_year", y="total_points", markers=True), guide="trend_line")
         st.subheader("Area Chart — Season Points")
@@ -3799,11 +3876,11 @@ elif page == "09. Machine Learning":
                 "Insights & Prediction", ["Target: top_10", "CRISP-DM"])
     page_intro('How was the prediction model built, and what does it look at?',
                'See which inputs the model relies on most, then the six CRISP-DM steps followed in this project.')
-    c1, c2, c3 = st.columns(3)
-    c1.metric("Target variable", "top_10")
-    c2.metric("Algorithms compared", "4")
     _est = (list(model.named_steps.values())[-1] if hasattr(model, "named_steps") else model) if model is not None else None
-    c3.metric("Deployed model", type(_est).__name__ if _est is not None else "Not loaded")
+    kpi_tiles([("🎯", "Target variable", "top_10", "finish in the Top 10? yes / no"),
+               ("🧪", "Algorithms compared", "4", "LogReg · Tree · Forest · XGBoost"),
+               ("🌳", "Deployed model", type(_est).__name__ if _est is not None else "Not loaded",
+                {"saved": "saved model file", "retrained": "auto-retrained"}.get(model_source, ""))], columns=3)
     st.caption("Algorithms compared: Logistic Regression, Decision Tree, Random Forest and XGBoost.")
     model_status_notice()
     if model_source == "retrained" and retrain_metrics:
