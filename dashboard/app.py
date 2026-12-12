@@ -4,7 +4,6 @@ import pandas as pd
 import numpy as np
 import plotly.express as px
 import plotly.graph_objects as go
-import joblib
 import unicodedata
 import re
 import base64
@@ -379,8 +378,11 @@ def load_live_timing():
 
     return df
 
-@st.cache_resource
+@st.cache_resource(show_spinner=False)
 def load_model():
+    # joblib/sklearn are imported here so a missing or incompatible ML package
+    # only disables the prediction pages instead of crashing the whole dashboard.
+    import joblib
     return joblib.load(MODEL_PATH)
 
 def normalize_rider_name(name):
@@ -510,15 +512,9 @@ def chart_explanation(fig):
     x_title = str(getattr(fig.layout.xaxis.title, "text", "") or "horizontal axis").strip()
     y_title = str(getattr(fig.layout.yaxis.title, "text", "") or "vertical axis").strip()
     scene = getattr(fig.layout, "scene", None)
-    def _scene_axis_title(axis_name, fallback):
-        axis = getattr(scene, axis_name, None) if scene else None
-        axis_title = getattr(axis, "title", None)
-        title_text = getattr(axis_title, "text", None)
-        return str(title_text or fallback)
-
-    x3 = _scene_axis_title("xaxis", "X axis")
-    y3 = _scene_axis_title("yaxis", "Y axis")
-    z3 = _scene_axis_title("zaxis", "Z axis")
+    x3 = str(getattr(getattr(scene, "xaxis", None), "title", None).text or "X axis") if scene else ""
+    y3 = str(getattr(getattr(scene, "yaxis", None), "title", None).text or "Y axis") if scene else ""
+    z3 = str(getattr(getattr(scene, "zaxis", None), "title", None).text or "Z axis") if scene else ""
     trace = fig.data[0] if fig.data else None
     marker = getattr(trace, "marker", None) if trace else None
     has_size = marker is not None and getattr(marker, "size", None) is not None
@@ -540,7 +536,7 @@ def chart_explanation(fig):
                 "Each point represents a rider, team, circuit, or data record. " +
                 (detail.capitalize() + ". " if detail else "") +
                 "Hover over a point for its detailed values.")
-    if "pie" in trace_types:
+    if "pie" in trace_types or "pie" in trace_types:
         return "How to read: each slice represents a category's share of the total. Larger slices mean a larger proportion; hover to see values and percentages."
     if "bar" in trace_types:
         return f"How to read: compare the bar lengths/heights using {x_title} and {y_title}. Longer or taller bars indicate larger values. Hover for exact figures."
@@ -561,6 +557,22 @@ def chart_explanation(fig):
     if "treemap" in trace_types:
         return "How to read: each rectangle represents a category, and its area is proportional to the value being displayed. Larger rectangles represent larger totals."
     return "How to read: compare the displayed categories and values. Hover over chart elements to see additional details."
+
+
+def embed_html(markup, height):
+    """Render static HTML/JS (e.g. the MYT clock) across Streamlit versions.
+
+    st.components.v1.html is deprecated in new Streamlit releases, so use
+    st.iframe when it exists and fall back to the old API otherwise.
+    """
+    try:
+        if hasattr(st, "iframe"):
+            st.iframe(markup, height=height)
+        else:
+            import streamlit.components.v1 as components
+            components.html(markup, height=height, scrolling=False)
+    except Exception:
+        pass  # the clock is decorative; never let it stop the Live Timing tab
 
 
 def standard_chart(fig, height=430):
@@ -763,16 +775,13 @@ try:
         raw_df = load_hive_results()
 except Exception as error:
     st.error(
-        "Unable to load historical dashboard data. "
-        "Streamlit Cloud requires committed CSV files (STREAMLIT_CLOUD=true); "
-        "local mode uses Hive (STREAMLIT_CLOUD=false)."
+        "Unable to load dashboard data. Streamlit Cloud should use committed CSV files "
+        "(STREAMLIT_CLOUD=true); local mode uses Hive (STREAMLIT_CLOUD=false)."
     )
     st.exception(error)
     st.stop()
 
-# Load the prediction model separately: a pickle/sklearn mismatch must not
-# prevent the historical analytics, Latest Results, or Live Timing pages
-# from rendering. The Race Prediction page reports the actual model issue.
+# Load model independently: sklearn/joblib pickle errors must not stop dashboard pages.
 model = None
 model_load_error = None
 if MODEL_PATH.exists():
@@ -784,6 +793,11 @@ if MODEL_PATH.exists():
 # =========================================================
 # DATA PREPARATION
 # =========================================================
+# Optional columns: create them empty if the CSV/Hive table lacks them, so charts
+# that use them are skipped instead of raising KeyError and cutting the page short.
+for col in ["average_speed_kmh", "total_laps"]:
+    if col not in raw_df.columns:
+        raw_df[col] = np.nan
 for col in ["position", "points", "season_year", "average_speed_kmh", "total_laps"]:
     if col in raw_df.columns:
         raw_df[col] = pd.to_numeric(raw_df[col], errors="coerce")
@@ -904,36 +918,215 @@ if st.sidebar.button("↻ Refresh Dashboard Data", key="refresh_hive_data", **ST
     st.rerun()
 
 
-# Latest Results are loaded on demand, not during every dashboard startup.
-# This prevents six additional Hive queries from delaying the 12 historical pages.
-latest_pages = ["11. Latest Results (2026)"]
-if page in latest_pages:
+# Latest Results are loaded on demand (Home tab 3 and page 11), not during every
+# dashboard startup. The historical pages never wait for these queries.
+LATEST_VIEW_NAMES = {
+    "rider": "vw_latest_rider_performance",
+    "team": "vw_latest_team_performance",
+    "constructor": "vw_latest_constructor_performance",
+    "event": "vw_latest_event_performance",
+    "session": "vw_latest_session_performance",
+}
+
+
+def _latest_kpi_from_rows(frame, group_cols):
+    """Build a KPI view from row-level latest results (used when the Hive view
+    is unavailable, or in Cloud mode where only the raw CSV is committed)."""
+    group_cols = [c for c in group_cols if c in frame.columns]
+    if frame.empty or not group_cols:
+        return pd.DataFrame()
+    work = frame.copy()
+    if "position" in work.columns:
+        pos = pd.to_numeric(work["position"], errors="coerce")
+        work["_win"] = (pos == 1).astype(int)
+        work["_podium"] = (pos <= 3).astype(int)
+        work["_top10"] = (pos <= 10).astype(int)
+        work["_pos"] = pos
+        agg = dict(entries=("_pos", "size"), wins=("_win", "sum"), podiums=("_podium", "sum"),
+                   top_10_finishes=("_top10", "sum"), best_position=("_pos", "min"),
+                   average_position=("_pos", "mean"))
+    else:
+        work["_one"] = 1
+        agg = dict(entries=("_one", "sum"))
+    out = work.groupby(group_cols, as_index=False, dropna=False).agg(**agg)
+    if "average_position" in out.columns:
+        out["average_position"] = out["average_position"].round(2)
+    sort_cols = [c for c in ["wins", "podiums", "entries"] if c in out.columns]
+    return out.sort_values(sort_cols, ascending=False).reset_index(drop=True)
+
+
+def get_latest_data():
+    """Load Latest Results safely. Returns a dict; data['error'] is set on failure
+    so the caller can show a message without stopping the rest of the page."""
+    data = {"error": None, "raw": pd.DataFrame(), "valid": pd.DataFrame(), "views": {}}
     try:
-        with st.spinner("Loading Latest Results..."):
-            latest_raw_df = load_latest_results()
-            latest_rider_df = load_latest_view("vw_latest_rider_performance")
-            latest_team_df = load_latest_view("vw_latest_team_performance")
-            latest_constructor_df = load_latest_view("vw_latest_constructor_performance")
-            latest_event_df = load_latest_view("vw_latest_event_performance")
-            latest_session_df = load_latest_view("vw_latest_session_performance")
-
-        for col in ["season_year", "position", "rider_number", "total_laps", "top_speed"]:
-            if col in latest_raw_df.columns:
-                latest_raw_df[col] = pd.to_numeric(latest_raw_df[col], errors="coerce")
-
-        if "session_date" in latest_raw_df.columns:
-            latest_raw_df["session_date"] = pd.to_datetime(
-                latest_raw_df["session_date"], errors="coerce"
-            )
-
-        valid_latest_df = latest_raw_df[
-            latest_raw_df["session_type"].isin(["RAC", "SPR"])
-        ].copy() if "session_type" in latest_raw_df.columns else latest_raw_df.copy()
-
+        latest_raw = load_latest_results().copy()
     except Exception as error:
-        st.error("Unable to load Latest Results CSV / Hive data.")
-        st.exception(error)
-        st.stop()
+        data["error"] = error
+        return data
+
+    for col in ["season_year", "position", "rider_number", "total_laps", "top_speed"]:
+        if col in latest_raw.columns:
+            latest_raw[col] = pd.to_numeric(latest_raw[col], errors="coerce")
+    if "session_date" in latest_raw.columns:
+        latest_raw["session_date"] = pd.to_datetime(latest_raw["session_date"], errors="coerce")
+    valid = (latest_raw[latest_raw["session_type"].isin(["RAC", "SPR"])].copy()
+             if "session_type" in latest_raw.columns else latest_raw.copy())
+    data["raw"], data["valid"] = latest_raw, valid
+
+    fallback_groups = {
+        "rider": ["rider_name"],
+        "team": ["team_name"],
+        "constructor": ["constructor_name"],
+        "event": ["event_name", "circuit_name"],
+        "session": ["session_type"],
+    }
+    expected = {
+        "rider": {"rider_name", "wins", "podiums", "top_10_finishes"},
+        "team": {"team_name"}, "constructor": {"constructor_name"},
+        "event": {"event_name"}, "session": {"session_type"},
+    }
+    for key, view_name in LATEST_VIEW_NAMES.items():
+        view = pd.DataFrame()
+        if not IS_CLOUD:
+            try:
+                view = load_latest_view(view_name)
+            except Exception:
+                view = pd.DataFrame()
+        # Cloud mode only has the raw CSV, so the "view" would just be the raw
+        # table again. Build a real KPI summary instead.
+        if view.empty or not expected[key].issubset(view.columns) or len(view) == len(latest_raw):
+            view = _latest_kpi_from_rows(valid, fallback_groups[key])
+        data["views"][key] = view
+    return data
+
+
+def render_latest_results(data, key_prefix="latest", compact=False):
+    """Latest Results section, shared by Home Dashboard (tab 3) and page 11."""
+    if data["error"] is not None:
+        st.warning("Latest Results data could not be loaded. The other dashboard sections are still available.")
+        st.caption(
+            "Cloud mode expects data/raw/motogp_latest_results_2026.csv; local mode reads the Hive latest-results table. "
+            f"Detail: {type(data['error']).__name__}: {data['error']}"
+        )
+        return
+
+    valid_latest_df = data["valid"]
+    views = data["views"]
+    if valid_latest_df.empty:
+        st.warning("No completed Sprint or Race records are available in the Latest Results data.")
+        return
+
+    def _count(col):
+        return valid_latest_df[col].nunique() if col in valid_latest_df.columns else 0
+
+    race_count = int((valid_latest_df["session_type"] == "RAC").sum()) if "session_type" in valid_latest_df else 0
+    sprint_count = int((valid_latest_df["session_type"] == "SPR").sum()) if "session_type" in valid_latest_df else 0
+    a, b, c, d, e = st.columns(5)
+    a.metric("Classification Records", fmt(len(valid_latest_df)))
+    b.metric("Events", fmt(_count("event_id") or _count("event_name")))
+    c.metric("Riders", fmt(_count("rider_name")))
+    d.metric("Race Entries", fmt(race_count))
+    e.metric("Sprint Entries", fmt(sprint_count))
+
+    # Most recent completed session: podium snapshot
+    if {"position", "rider_name"}.issubset(valid_latest_df.columns):
+        recent = valid_latest_df.copy()
+        if "session_date" in recent.columns and recent["session_date"].notna().any():
+            last_date = recent["session_date"].max()
+            recent = recent[recent["session_date"] == last_date]
+        if "session_type" in recent.columns and (recent["session_type"] == "RAC").any():
+            recent = recent[recent["session_type"] == "RAC"]
+        recent_podium = recent[recent["position"].between(1, 3)].sort_values("position").head(3)
+        if not recent_podium.empty:
+            first_row = recent_podium.iloc[0]
+            title = " · ".join(str(first_row.get(c)) for c in ["event_name", "session_type"]
+                               if c in recent_podium.columns and pd.notna(first_row.get(c)))
+            st.subheader(f"🏆 Latest Podium — {title}" if title else "🏆 Latest Podium")
+            podium_cols = st.columns(3)
+            for col, (_, row) in zip(podium_cols, recent_podium.iterrows()):
+                with col:
+                    with st.container(border=True):
+                        img = get_rider_image(row["rider_name"])
+                        if img:
+                            st.image(str(img), **STRETCH)
+                        st.markdown(f"**P{int(row['position'])} · {row['rider_name']}**")
+                        st.caption(" · ".join(str(row.get(c)) for c in ["team_name", "constructor_name"]
+                                              if c in recent_podium.columns and pd.notna(row.get(c))))
+
+    f1, f2, f3 = st.columns(3)
+    years = sorted(valid_latest_df["season_year"].dropna().astype(int).unique()) if "season_year" in valid_latest_df else []
+    with f1:
+        year = st.selectbox("Season", ["All"] + years, key=f"{key_prefix}_year")
+    with f2:
+        session_type = st.selectbox("Session", ["All", "RAC", "SPR"], key=f"{key_prefix}_session_type")
+    with f3:
+        events = sorted(valid_latest_df["event_name"].dropna().unique()) if "event_name" in valid_latest_df else []
+        event = st.selectbox("Grand Prix", ["All"] + events, key=f"{key_prefix}_event")
+
+    latest_filtered = valid_latest_df.copy()
+    if year != "All":
+        latest_filtered = latest_filtered[latest_filtered["season_year"] == year]
+    if session_type != "All" and "session_type" in latest_filtered:
+        latest_filtered = latest_filtered[latest_filtered["session_type"] == session_type]
+    if event != "All":
+        latest_filtered = latest_filtered[latest_filtered["event_name"] == event]
+
+    st.subheader("Latest Classification")
+    if "session_date" in latest_filtered.columns:
+        latest_filtered = latest_filtered.sort_values(
+            [c for c in ["session_date", "session_type", "position"] if c in latest_filtered.columns],
+            na_position="last")
+    columns = [
+        "season_year", "event_name", "country", "circuit_name",
+        "session_type", "rider_name", "rider_number", "team_name",
+        "constructor_name", "position", "total_laps", "gap_to_first", "status"
+    ]
+    show_table(latest_filtered, columns)
+    add_download_csv(latest_filtered, "motogp_latest_results_2026.csv", "Download Latest Results CSV")
+
+    rider_view = views.get("rider", pd.DataFrame())
+    st.subheader("Rider Performance — Latest Results")
+    if {"rider_name", "wins", "podiums", "top_10_finishes"}.issubset(rider_view.columns):
+        top = rider_view.groupby("rider_name", as_index=False).agg(
+            wins=("wins", "sum"),
+            podiums=("podiums", "sum"),
+            top_10_finishes=("top_10_finishes", "sum")
+        ).sort_values(["wins", "podiums"], ascending=False).head(10)
+        standard_chart(px.bar(
+            top.sort_values(["wins", "podiums"]),
+            x="wins", y="rider_name", orientation="h",
+            color="podiums", hover_data=["top_10_finishes"],
+            labels={"wins": "Wins", "rider_name": "Rider", "podiums": "Podiums", "top_10_finishes": "Top-10 finishes"},
+            title="Top Riders by Wins"
+        ))
+    else:
+        st.info("Rider KPI data (wins / podiums / top-10) is not available.")
+
+    left, right = st.columns(2)
+    with left:
+        team_view = views.get("team", pd.DataFrame())
+        if {"team_name", "podiums"}.issubset(team_view.columns) and not team_view.empty:
+            st.subheader("Team Podiums — Latest Results")
+            t = team_view.groupby("team_name", as_index=False)["podiums"].sum().sort_values("podiums")
+            standard_chart(px.bar(t, x="podiums", y="team_name", orientation="h", color="podiums",
+                                  labels={"podiums": "Podiums", "team_name": "Team"}))
+    with right:
+        con_view = views.get("constructor", pd.DataFrame())
+        if {"constructor_name", "podiums"}.issubset(con_view.columns) and not con_view.empty:
+            st.subheader("Constructor Podiums — Latest Results")
+            cv = con_view.groupby("constructor_name", as_index=False)["podiums"].sum()
+            standard_chart(px.pie(cv, names="constructor_name", values="podiums", hole=.5))
+
+    if compact:
+        st.caption("Open page 11. Latest Results (2026) in the sidebar for all KPI tables.")
+        return
+
+    with st.expander("View all Latest Results KPI views"):
+        for label, key in [("Rider KPI", "rider"), ("Team KPI", "team"), ("Constructor KPI", "constructor"),
+                           ("Event KPI", "event"), ("Session KPI", "session")]:
+            st.markdown(f"**{label}**")
+            show_table(views.get(key, pd.DataFrame()))
 
 # =========================================================
 # 01 HOME DASHBOARD
@@ -957,7 +1150,8 @@ if page == "01. Home Dashboard":
     k5.metric("Championship Points", fmt(total_points))
     k6.metric("Podium Finishes", fmt(total_podiums))
 
-    tab_overview, tab_live = st.tabs(["📊  Season Overview", "📡  Race Control · Live Timing"])
+    tab_overview, tab_live, tab_latest = st.tabs(
+        ["📊  Season Overview", "📡  Race Control · Live Timing", "🏆  Latest Results (2026)"])
     with tab_overview:
         if "season_year" in season_df and "total_points" in season_df:
             left, right = st.columns(2)
@@ -1150,7 +1344,7 @@ if page == "01. Home Dashboard":
 
         # Live wall clock: Malaysia Time (UTC+8). This clock is independent of
         # the stored race snapshot and does not imply that timing data is streaming.
-        st.components.v1.html(
+        embed_html(
             """
             <div style="font-family:Arial,sans-serif;background:linear-gradient(110deg,#191b25,#251820);
                         border:1px solid rgba(227,38,69,.45);border-radius:14px;padding:13px 18px;color:#fff;">
@@ -1178,15 +1372,14 @@ if page == "01. Home Dashboard":
               setInterval(updateMalaysiaClock, 1000);
             </script>
             """,
-            height=105,
-            scrolling=False
+            height=105
         )
 
         def _render_live_board():
             try:
                 top_left, top_right = st.columns([4, 1])
                 with top_right:
-                    if st.button("↻ Reload Timing Snapshot", type="primary", **STRETCH):
+                    if st.button("↻ Reload Timing Snapshot", type="primary", key="reload_live_timing", **STRETCH):
                         load_live_timing.clear()
                         st.rerun()
 
@@ -1518,17 +1711,32 @@ if page == "01. Home Dashboard":
                         st.write(f"**Session:** {session_name}")
                         st.write(f"**Session status:** {session_status}")
                     with note2:
-                        st.info("The MYT clock above updates every second. Race timing is the latest snapshot stored in Hive, not a continuous live stream. “Reload Hive Snapshot” only reloads stored Hive data; run the MotoGP collector and ETL/Hive load process first to create a newer snapshot.")
+                        st.info("The MYT clock above updates every second. Race timing is the latest snapshot stored in Hive, not a continuous live stream. “Reload Timing Snapshot” only reloads the stored snapshot; run the MotoGP collector and ETL/Hive load process first to create a newer snapshot.")
                     st.caption("Source: MotoGP timing-gateway/livetiming-lite response collected by the project ETL and stored in motogp_dw.motogp_live_timing_typed.")
             except Exception as error:
                 st.error("Live Timing could not be displayed.")
                 st.exception(error)
 
         auto_refresh = st.toggle("Auto-refresh every 30 seconds", value=True, key="live_timing_auto_refresh")
-        if auto_refresh and hasattr(st, "fragment"):
-            st.fragment(run_every=30)(_render_live_board)()
-        else:
-            _render_live_board()
+        try:
+            if auto_refresh and hasattr(st, "fragment"):
+                st.fragment(run_every=30)(_render_live_board)()
+            else:
+                _render_live_board()
+        except Exception as error:
+            st.error("Live Timing could not be displayed.")
+            st.exception(error)
+
+    with tab_latest:
+        # LATEST RESULTS — HOME DASHBOARD SECTION (same data as page 11)
+        st.header("🏆 Latest Results — 2026 Season")
+        st.caption("Completed Sprint and Grand Prix classifications. Points are not included in this API extract.")
+        try:
+            latest_data_home = get_latest_data()
+            render_latest_results(latest_data_home, key_prefix="home_latest", compact=True)
+        except Exception as error:
+            st.error("Latest Results could not be displayed.")
+            st.exception(error)
 
 
 
@@ -2203,10 +2411,16 @@ elif page == "08. Race Prediction":
                 "Insights & Prediction", ["Decision-tree model", "Single rider + full grid"])
     if model is None:
         if model_load_error is not None:
-            st.error("Saved prediction model is incompatible with this Cloud environment. Analytics and other dashboard pages remain available.")
+            st.error("Saved prediction model is incompatible with this environment. Analytics and other dashboard pages remain available.")
             st.caption(f"Model loading detail: {type(model_load_error).__name__}: {model_load_error}")
         else:
             st.error(f"Model file not found: {MODEL_PATH}")
+        st.info("All analytics pages (Home, Riders, Teams, Circuits, Latest Results, Live Timing) still work without the model.")
+    elif not {"rider_name", "constructor_name", "team_name", "circuit_name", "season_year",
+              "session_type", "session_date", "position", "points"}.issubset(valid_df.columns):
+        missing = sorted({"rider_name", "constructor_name", "team_name", "circuit_name", "season_year",
+                          "session_type", "session_date", "position", "points"} - set(valid_df.columns))
+        st.warning("Prediction needs these columns in the results data: " + ", ".join(missing))
     else:
         riders = sorted(valid_df["rider_name"].dropna().unique())
         constructors = sorted(valid_df["constructor_name"].dropna().unique())
@@ -2365,37 +2579,45 @@ elif page == "09. Machine Learning":
         return None
 
     if model is not None:
-        estimator = list(model.named_steps.values())[-1] if hasattr(model, "named_steps") else model
-        if hasattr(estimator, "feature_importances_"):
-            importances = np.asarray(estimator.feature_importances_)
-            names = feature_names_for(model, len(importances))
-            if names is None:
-                raw_names = getattr(estimator, "feature_names_in_", None)
-                names = list(raw_names) if raw_names is not None and len(raw_names) == len(importances) \
-                    else [f"Feature {i + 1}" for i in range(len(importances))]
-            fi = pd.DataFrame({"Feature": names, "Importance": importances})
-            source_cols = ["session_type", "rider_name", "constructor_name", "team_name", "circuit_name"]
-            fi["Input"] = fi["Feature"].apply(
-                lambda f: next((c for c in source_cols if str(f).startswith(c + "_")), f))
-            left, right = st.columns(2)
-            with left:
-                st.subheader("Importance by input")
-                grouped = fi.groupby("Input", as_index=False)["Importance"].sum().sort_values("Importance")
-                standard_chart(px.bar(grouped, x="Importance", y="Input", orientation="h",
-                                      color="Importance", color_continuous_scale=["#2a1822", "#e32645", "#ffd23f"]), height=420)
-            with right:
-                st.subheader("Top individual features")
-                top_fi = fi.sort_values("Importance", ascending=False).head(15).sort_values("Importance")
-                standard_chart(px.bar(top_fi, x="Importance", y="Feature", orientation="h",
-                                      color="Importance", color_continuous_scale=["#2a1822", "#e32645", "#ffd23f"]), height=420)
-            with st.expander("Full feature-importance table"):
-                show_table(fi.sort_values("Importance", ascending=False)[["Feature", "Input", "Importance"]])
-        else:
-            st.info("The loaded estimator does not expose native feature_importances_.")
+        try:
+            estimator = list(model.named_steps.values())[-1] if hasattr(model, "named_steps") else model
+            if hasattr(estimator, "feature_importances_"):
+                importances = np.asarray(estimator.feature_importances_)
+                names = feature_names_for(model, len(importances))
+                if names is None:
+                    raw_names = getattr(estimator, "feature_names_in_", None)
+                    names = list(raw_names) if raw_names is not None and len(raw_names) == len(importances) \
+                        else [f"Feature {i + 1}" for i in range(len(importances))]
+                fi = pd.DataFrame({"Feature": names, "Importance": importances})
+                source_cols = ["session_type", "rider_name", "constructor_name", "team_name", "circuit_name"]
+                fi["Input"] = fi["Feature"].apply(
+                    lambda f: next((c for c in source_cols if str(f).startswith(c + "_")), f))
+                left, right = st.columns(2)
+                with left:
+                    st.subheader("Importance by input")
+                    grouped = fi.groupby("Input", as_index=False)["Importance"].sum().sort_values("Importance")
+                    standard_chart(px.bar(grouped, x="Importance", y="Input", orientation="h",
+                                          color="Importance", color_continuous_scale=["#2a1822", "#e32645", "#ffd23f"]), height=420)
+                with right:
+                    st.subheader("Top individual features")
+                    top_fi = fi.sort_values("Importance", ascending=False).head(15).sort_values("Importance")
+                    standard_chart(px.bar(top_fi, x="Importance", y="Feature", orientation="h",
+                                          color="Importance", color_continuous_scale=["#2a1822", "#e32645", "#ffd23f"]), height=420)
+                with st.expander("Full feature-importance table"):
+                    show_table(fi.sort_values("Importance", ascending=False)[["Feature", "Input", "Importance"]])
+            else:
+                st.info("The loaded estimator does not expose native feature_importances_.")
+        except Exception as error:
+            st.warning("Feature importance could not be displayed for this model. Other pages are unaffected.")
+            st.caption(f"{type(error).__name__}: {error}")
         with st.expander("Model file"):
             st.code(str(MODEL_PATH))
+    elif model_load_error is not None:
+        st.warning("Saved model could not be loaded in this environment (often a scikit-learn / xgboost version mismatch). "
+                   "The workflow below and all analytics pages remain available.")
+        st.caption(f"Model loading detail: {type(model_load_error).__name__}: {model_load_error}")
     else:
-        st.warning("Model file is not available.")
+        st.warning(f"Model file is not available: {MODEL_PATH}")
 
     st.subheader("Model development workflow")
     phases = [
@@ -2490,31 +2712,43 @@ elif page == "10. Model Evaluation":
         PROJECT_ROOT / "machine_learning" / "test_predictions.csv",
     ]
     prediction_file = next((p for p in prediction_file_candidates if p.exists()), None)
+    try:
+        pred = pd.read_csv(prediction_file) if prediction_file else None
+    except Exception as error:
+        st.warning(f"Prediction file could not be read: {error}")
+        pred, prediction_file = None, None
     if prediction_file:
-        pred = pd.read_csv(prediction_file)
         target_col = next((c for c in ["actual", "y_true", "top_10", "actual_top_10"] if c in pred.columns), None)
         predicted_col = next((c for c in ["predicted", "y_pred", "prediction", "predicted_top_10"] if c in pred.columns), None)
         probability_col = next((c for c in ["probability", "probability_top10", "top_10_probability", "y_score"] if c in pred.columns), None)
         if target_col and predicted_col:
-            from sklearn.metrics import confusion_matrix
-            cm = confusion_matrix(pred[target_col], pred[predicted_col], labels=[0, 1])
+            # Plain pandas crosstab: no sklearn import needed for this page.
+            cm = (pd.crosstab(pd.to_numeric(pred[target_col], errors="coerce"),
+                              pd.to_numeric(pred[predicted_col], errors="coerce"))
+                  .reindex(index=[0, 1], columns=[0, 1], fill_value=0).values)
             fig = px.imshow(cm, text_auto=True, x=["Predicted Not Top-10", "Predicted Top-10"],
                             y=["Actual Not Top-10", "Actual Top-10"],
                             color_continuous_scale="Reds", title="Confusion Matrix")
             standard_chart(fig)
         else:
             st.warning("Prediction file found, but actual/predicted column names were not recognized.")
+        roc_ready = False
         if target_col and probability_col:
-            from sklearn.metrics import roc_curve, auc
-            fpr, tpr, _ = roc_curve(pred[target_col], pred[probability_col])
-            roc_auc = auc(fpr, tpr)
+            try:
+                from sklearn.metrics import roc_curve, auc
+                fpr, tpr, _ = roc_curve(pred[target_col], pred[probability_col])
+                roc_auc = auc(fpr, tpr)
+                roc_ready = True
+            except Exception as error:
+                st.caption(f"ROC curve could not be computed: {type(error).__name__}: {error}")
+        if roc_ready:
             roc_df = pd.DataFrame({"False Positive Rate": fpr, "True Positive Rate": tpr})
             fig = px.line(roc_df, x="False Positive Rate", y="True Positive Rate",
                           title=f"ROC Curve (AUC = {roc_auc:.3f})")
             fig.add_shape(type="line", x0=0, y0=0, x1=1, y1=1,
                           line=dict(dash="dash", color="gray"))
             standard_chart(fig)
-        else:
+        elif not (target_col and probability_col):
             st.caption("ROC curve needs a probability/score column in the prediction file.")
     else:
         st.caption(
@@ -2527,89 +2761,14 @@ elif page == "10. Model Evaluation":
 # 11 LATEST RESULTS (2026)
 # =========================================================
 elif page == "11. Latest Results (2026)":
-    page_header("Latest Results — 2026", "Completed Sprint and Grand Prix classifications loaded from Hive.", "Insights & Prediction", ["2026 season"])
+    page_header("Latest Results — 2026", "Completed Sprint and Grand Prix classifications from the latest-results dataset.", "Insights & Prediction", ["2026 season"])
     st.info(
         "This dataset is separate from the historical 2020–2026 table. "
         "Points are not included in this API extract."
     )
-
-    if valid_latest_df.empty:
-        st.warning("No completed Sprint or Race records are available in Hive.")
-    else:
-        event_count = valid_latest_df["event_id"].nunique()
-        rider_count = valid_latest_df["rider_name"].nunique()
-        race_count = int((valid_latest_df["session_type"] == "RAC").sum())
-        sprint_count = int((valid_latest_df["session_type"] == "SPR").sum())
-
-        a, b, c, d = st.columns(4)
-        a.metric("Classification Records", fmt(len(valid_latest_df)))
-        b.metric("Events", fmt(event_count))
-        c.metric("Race Entries", fmt(race_count))
-        d.metric("Sprint Entries", fmt(sprint_count))
-
-        f1, f2, f3 = st.columns(3)
-        years = sorted(valid_latest_df["season_year"].dropna().astype(int).unique())
-        with f1:
-            year = st.selectbox("Season", ["All"] + years, key="latest_year")
-        with f2:
-            session_type = st.selectbox(
-                "Session", ["All", "RAC", "SPR"], key="latest_session_type"
-            )
-        with f3:
-            events = sorted(valid_latest_df["event_name"].dropna().unique())
-            event = st.selectbox("Grand Prix", ["All"] + events, key="latest_event")
-
-        latest_filtered = valid_latest_df.copy()
-        if year != "All":
-            latest_filtered = latest_filtered[latest_filtered["season_year"] == year]
-        if session_type != "All":
-            latest_filtered = latest_filtered[
-                latest_filtered["session_type"] == session_type
-            ]
-        if event != "All":
-            latest_filtered = latest_filtered[latest_filtered["event_name"] == event]
-
-        st.subheader("Latest Classification")
-        if "session_date" in latest_filtered.columns:
-            latest_filtered = latest_filtered.sort_values(
-                ["session_date", "session_type", "position"], na_position="last"
-            )
-        columns = [
-            "season_year", "event_name", "country", "circuit_name",
-            "session_type", "rider_name", "rider_number", "team_name",
-            "constructor_name", "position", "total_laps", "gap_to_first", "status"
-        ]
-        show_table(latest_filtered, columns)
-        add_download_csv(
-            latest_filtered, "motogp_latest_results_2026.csv",
-            "Download Latest Results CSV"
-        )
-
-        st.subheader("Rider Performance — Latest Results")
-        if {"rider_name", "wins", "podiums", "top_10_finishes"}.issubset(latest_rider_df.columns):
-            top = latest_rider_df.groupby("rider_name", as_index=False).agg(
-                wins=("wins", "sum"),
-                podiums=("podiums", "sum"),
-                top_10_finishes=("top_10_finishes", "sum")
-            ).sort_values(["wins", "podiums"], ascending=False).head(10)
-            standard_chart(px.bar(
-                top.sort_values(["wins", "podiums"]),
-                x="wins", y="rider_name", orientation="h",
-                color="podiums", hover_data=["top_10_finishes"],
-                title="Top Riders by Wins"
-            ))
-
-        with st.expander("View all Latest Results KPI views"):
-            st.markdown("**Rider KPI**")
-            show_table(latest_rider_df)
-            st.markdown("**Team KPI**")
-            show_table(latest_team_df)
-            st.markdown("**Constructor KPI**")
-            show_table(latest_constructor_df)
-            st.markdown("**Event KPI**")
-            show_table(latest_event_df)
-            st.markdown("**Session KPI**")
-            show_table(latest_session_df)
+    with st.spinner("Loading Latest Results..."):
+        latest_data = get_latest_data()
+    render_latest_results(latest_data, key_prefix="latest")
 
 
 # =========================================================
