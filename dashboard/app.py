@@ -435,6 +435,36 @@ def load_live_timing():
     return pd.DataFrame(), "none"
 
 
+LIVE_COLUMN_ALIASES = {
+    "position": ["pos", "rank", "classified_position", "rider_position"],
+    "rider_name": ["name", "rider", "rider_full_name", "full_name", "rider_first_name", "first_name"],
+    "rider_surname": ["surname", "last_name", "rider_last_name"],
+    "rider_number": ["number", "bike_number", "rider_no", "num"],
+    "team_name": ["team", "team_full_name"],
+    "number_of_laps": ["laps", "num_laps", "lap", "lap_count", "total_laps"],
+    "gap_first": ["gap_to_first", "gap_leader", "gap_to_leader", "gap"],
+    "gap_previous": ["gap_prev", "gap_to_previous"],
+    "lap_time": ["time", "best_lap", "best_lap_time", "total_time"],
+    "event_name": ["event", "event_title", "grand_prix", "gp_name"],
+    "session_name": ["session", "session_type", "session_shortname"],
+    "session_status": ["status_name", "session_state"],
+    "fetched_at_utc": ["fetched_at", "collected_at", "snapshot_time", "timestamp", "collected_at_utc"],
+}
+
+
+def normalize_live_columns(df):
+    """Accept the column names produced by the different live-timing scripts
+    (raw collector CSV, transformed CSV, Hive typed table)."""
+    df = df.copy()
+    df.columns = [str(c).strip().lower().replace(" ", "_") for c in df.columns]
+    for target, options in LIVE_COLUMN_ALIASES.items():
+        if target not in df.columns:
+            match = next((o for o in options if o in df.columns), None)
+            if match:
+                df[target] = df[match]
+    return df
+
+
 def live_timing_diagnostics():
     """Checks shown under Live Timing so anyone can see why it is (or is not) showing."""
     rows = [("Project folder used", str(PROJECT_ROOT), PROJECT_ROOT.is_dir()),
@@ -450,8 +480,17 @@ def live_timing_diagnostics():
             rows.append(("Hive table motogp_dw.motogp_live_timing_typed",
                          f"could not be read: {type(error).__name__}: {error}", False))
     for candidate in LIVE_TIMING_CSVS:
-        rows.append((f"CSV {candidate}", "found" if (PROJECT_ROOT / candidate).exists() else "not found",
-                     (PROJECT_ROOT / candidate).exists()))
+        path = PROJECT_ROOT / candidate
+        if path.exists():
+            try:
+                sample = normalize_live_columns(pd.read_csv(path, nrows=50))
+                needed = [c for c in ["position", "rider_name", "team_name", "event_name"] if c not in sample.columns]
+                rows.append((f"CSV {candidate}", f"found, {len(sample)}+ rows"
+                             + (f", missing columns: {', '.join(needed)}" if needed else ", columns OK"), not needed))
+            except Exception as error:
+                rows.append((f"CSV {candidate}", f"found but unreadable: {error}", False))
+        else:
+            rows.append((f"CSV {candidate}", "not found", False))
     return pd.DataFrame(rows, columns=["Check", "Result", "OK"])
 
 
@@ -1570,6 +1609,7 @@ if page == "01. Home Dashboard":
     with strip_live:
         try:
             _live_head, _live_src = load_live_timing()
+            _live_head = normalize_live_columns(_live_head) if not _live_head.empty else _live_head
         except Exception:
             _live_head, _live_src = pd.DataFrame(), "none"
         if _live_head is not None and not _live_head.empty:
@@ -1808,6 +1848,7 @@ if page == "01. Home Dashboard":
                 try:
                     with st.spinner("Retrieving latest timing snapshot..."):
                         live_df, live_source = load_live_timing()
+                        live_df = normalize_live_columns(live_df) if live_df is not None and not live_df.empty else live_df
                 except Exception as error:
                     friendly_error("Live Timing data could not be read",
                                    "The timing snapshot exists but could not be opened.",
